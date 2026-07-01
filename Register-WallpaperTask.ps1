@@ -68,14 +68,8 @@ if (-not (Test-Path -LiteralPath $FolderPath -PathType Container)) { throw "Fold
 
 $setScript = Join-Path $PSScriptRoot 'Set-Wallpaper.ps1'
 $psExe = (Get-Process -Id $PID).Path   # same host (powershell.exe or pwsh.exe) running this script
-$arguments = @(
-    '-NoProfile', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass',
-    '-File', "`"$setScript`"",
-    '-FolderPath', "`"$FolderPath`"",
-    '-Monitor', "`"$Monitor`""
-) -join ' '
-
-$action = New-ScheduledTaskAction -Execute $psExe -Argument $arguments
+# Launch via the hidden VBScript wrapper so recurring fires never flash a window.
+$action = New-WallpaperTaskAction -PsExe $psExe -Script $setScript -FolderPath $FolderPath -Monitor $Monitor
 # No -RepetitionDuration: it repeats indefinitely. (TimeSpan]::MaxValue is
 # rejected by Task Scheduler as an out-of-range XML duration.)
 $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval $span
