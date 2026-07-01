@@ -129,6 +129,45 @@ function Get-IncludedMap {
     return $map
 }
 
+# --- Per-monitor settings persistence ----------------------------------------
+# Remembers each screen's folder/interval/include across sessions, keyed by the
+# stable MonitorId (device path) rather than index, which can shift.
+
+$script:SettingsDir  = Join-Path $env:LOCALAPPDATA 'wallpaperChanger'
+$script:SettingsPath = Join-Path $script:SettingsDir 'ui-settings.json'
+
+function Get-UISettings {
+    if (Test-Path -LiteralPath $script:SettingsPath) {
+        try {
+            $saved = @{}
+            (Get-Content -LiteralPath $script:SettingsPath -Raw | ConvertFrom-Json).PSObject.Properties |
+                ForEach-Object { $saved[$_.Name] = $_.Value }
+            return $saved
+        } catch { }
+    }
+    return @{}
+}
+
+function Save-UISettings {
+    if (-not $script:rows) { return }
+    $out = @{}
+    foreach ($r in $script:rows) {
+        $out[$r.MonitorId] = [pscustomobject]@{
+            Folder   = $r.Folder.Text.Trim()
+            Interval = $r.Interval.Text.Trim()
+            Include  = [bool] $r.Include.IsChecked
+        }
+    }
+    try {
+        if (-not (Test-Path -LiteralPath $script:SettingsDir)) {
+            New-Item -ItemType Directory -Path $script:SettingsDir -Force | Out-Null
+        }
+        $out | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $script:SettingsPath
+    } catch { }
+}
+
+$script:settings = Get-UISettings
+
 # --- Build one card per monitor ---------------------------------------------
 
 foreach ($mon in (Get-Monitors)) {
@@ -189,6 +228,14 @@ foreach ($mon in (Get-Monitors)) {
     $border.Child = $panel
     $cards.Children.Add($border) | Out-Null
 
+    # Restore this monitor's saved folder/interval/include, if any.
+    $saved = $script:settings[$mon.MonitorId]
+    if ($saved) {
+        if ($saved.Folder)                   { $folder.Text = $saved.Folder }
+        if ($saved.Interval)                 { $interval.Text = $saved.Interval }
+        if ($null -ne $saved.Include)        { $include.IsChecked = [bool] $saved.Include }
+    }
+
     $row = [pscustomobject]@{
         Index = $mon.Index; MonitorId = $mon.MonitorId
         Folder = $folder; Interval = $interval; Include = $include
@@ -198,8 +245,13 @@ foreach ($mon in (Get-Monitors)) {
     $browse.Add_Click({
         $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
         if ($this.Tag.Text.Trim()) { $dlg.SelectedPath = $this.Tag.Text.Trim() }
-        if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $this.Tag.Text = $dlg.SelectedPath }
+        if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $this.Tag.Text = $dlg.SelectedPath; Save-UISettings }
     })
+    # Persist edits as they happen so nothing is lost even without a clean close.
+    $folder.Add_LostFocus({ Save-UISettings })
+    $interval.Add_LostFocus({ Save-UISettings })
+    $include.Add_Checked({ Save-UISettings })
+    $include.Add_Unchecked({ Save-UISettings })
 
     Update-RowPreview $row
     $script:rows += $row
@@ -287,6 +339,6 @@ $script:timer.Add_Tick({
     }
 })
 
-$window.Add_Closed({ if ($script:timer) { $script:timer.Stop() } })
+$window.Add_Closed({ if ($script:timer) { $script:timer.Stop() }; Save-UISettings })
 
 $window.ShowDialog() | Out-Null
