@@ -1,0 +1,292 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+    WPF front-end for the wallpaper engine: pick a folder and interval per monitor,
+    set once, run a live rotation loop, or register/remove background scheduled tasks.
+.EXAMPLE
+    .\WallpaperUI.ps1
+#>
+[CmdletBinding()]
+param(
+    [Alias('h')][switch] $Help,
+    [Parameter(ValueFromRemainingArguments = $true)] $Rest
+)
+
+if ($Help -or ($Rest -contains '--help') -or ($Rest -contains '-h') -or ($Rest -contains 'help')) {
+    @'
+WallpaperUI.ps1 - graphical front-end for the wallpaper engine.
+
+Shows one card per monitor with a live wallpaper preview, a folder picker, and an
+interval. Buttons:
+    Set Now          set every included screen once, right now
+    Start / Stop     run a live rotation loop (per-monitor intervals) in this window
+    Register Tasks   create persistent background scheduled tasks (survive reboots)
+    Unregister       remove those tasks
+    Refresh          reload the current wallpaper previews
+
+USAGE
+    .\WallpaperUI.ps1
+'@
+    return
+}
+
+# WPF needs an STA thread; relaunch in STA if we were started in MTA.
+if ([Threading.Thread]::CurrentThread.ApartmentState -ne 'STA') {
+    $exe = (Get-Process -Id $PID).Path
+    Start-Process $exe -ArgumentList @('-STA', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$PSCommandPath`"")
+    return
+}
+
+Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, System.Windows.Forms, System.Drawing
+
+Import-Module (Join-Path $PSScriptRoot 'WallpaperEngine.psm1') -Force
+# Load the interop type directly so we can read back each monitor's current wallpaper.
+if (-not ('WallpaperEngine.Wallpaper' -as [type])) {
+    Add-Type -TypeDefinition (Get-Module WallpaperEngine).Invoke({ $script:InteropSource }) -Language CSharp
+}
+
+# --- Window shell ------------------------------------------------------------
+
+[xml]$xaml = @'
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Wallpaper Changer" Height="680" Width="920"
+        WindowStartupLocation="CenterScreen" Background="#FF2B2B2B">
+  <DockPanel Margin="12">
+    <TextBlock DockPanel.Dock="Top" Text="Wallpaper Changer" FontSize="22" FontWeight="Bold"
+               Foreground="White" Margin="0,0,0,4"/>
+    <TextBlock DockPanel.Dock="Top" Foreground="#FFB0B0B0" Margin="0,0,0,10"
+               Text="Choose a folder and interval per screen, then set once, run a live loop, or register background tasks."/>
+    <Border DockPanel.Dock="Bottom" Background="#FF1E1E1E" CornerRadius="4" Padding="8,5" Margin="0,10,0,0">
+      <TextBlock x:Name="Status" Foreground="#FF7EC699" Text="Ready."/>
+    </Border>
+    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,10,0,0">
+      <Button x:Name="BtnSet" Content="Set Now" Width="90" Height="30" Margin="0,0,8,0"/>
+      <Button x:Name="BtnStart" Content="Start Loop" Width="90" Height="30" Margin="0,0,8,0"/>
+      <Button x:Name="BtnStop" Content="Stop Loop" Width="90" Height="30" Margin="0,0,8,0" IsEnabled="False"/>
+      <Border Width="1" Background="#FF555555" Margin="6,2"/>
+      <Button x:Name="BtnRegister" Content="Register Tasks" Width="110" Height="30" Margin="8,0,8,0"/>
+      <Button x:Name="BtnUnregister" Content="Unregister" Width="90" Height="30" Margin="0,0,8,0"/>
+      <Border Width="1" Background="#FF555555" Margin="6,2"/>
+      <Button x:Name="BtnRefresh" Content="Refresh" Width="80" Height="30" Margin="8,0,0,0"/>
+    </StackPanel>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+      <WrapPanel x:Name="Cards"/>
+    </ScrollViewer>
+  </DockPanel>
+</Window>
+'@
+
+$reader = New-Object System.Xml.XmlNodeReader $xaml
+$window = [Windows.Markup.XamlReader]::Load($reader)
+
+$cards        = $window.FindName('Cards')
+$status       = $window.FindName('Status')
+$btnSet       = $window.FindName('BtnSet')
+$btnStart     = $window.FindName('BtnStart')
+$btnStop      = $window.FindName('BtnStop')
+$btnRegister  = $window.FindName('BtnRegister')
+$btnUnregister= $window.FindName('BtnUnregister')
+$btnRefresh   = $window.FindName('BtnRefresh')
+
+$script:rows = @()
+$script:schedule = $null
+
+# --- Helpers -----------------------------------------------------------------
+
+function Set-Status([string] $Text, [string] $Color = '#FF7EC699') {
+    $status.Text = $Text
+    $status.Foreground = [System.Windows.Media.BrushConverter]::new().ConvertFromString($Color)
+}
+
+function Set-Preview($ImageCtrl, [string] $Path) {
+    if ($Path -and (Test-Path -LiteralPath $Path)) {
+        try {
+            $bmp = New-Object System.Windows.Media.Imaging.BitmapImage
+            $bmp.BeginInit()
+            $bmp.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad  # don't lock the file
+            $bmp.DecodePixelWidth = 300
+            $bmp.UriSource = [Uri]::new($Path)
+            $bmp.EndInit()
+            $ImageCtrl.Source = $bmp
+            return
+        } catch { }
+    }
+    $ImageCtrl.Source = $null
+}
+
+function Update-RowPreview($Row) {
+    $current = [WallpaperEngine.Wallpaper]::Get($Row.MonitorId)
+    Set-Preview $Row.Image $current
+    $Row.Current.Text = if ($current) { "Now: " + (Split-Path $current -Leaf) } else { "Now: (none)" }
+}
+
+function Get-IncludedMap {
+    $map = @{}
+    foreach ($r in $script:rows) {
+        if ($r.Include.IsChecked -and $r.Folder.Text.Trim()) { $map[$r.Index] = $r.Folder.Text.Trim() }
+    }
+    return $map
+}
+
+# --- Build one card per monitor ---------------------------------------------
+
+foreach ($mon in (Get-Monitors)) {
+    $border = New-Object System.Windows.Controls.Border
+    $border.Background = '#FF3C3C3C'; $border.CornerRadius = 6
+    $border.Margin = '0,0,12,12'; $border.Padding = 10; $border.Width = 288
+
+    $panel = New-Object System.Windows.Controls.StackPanel
+
+    $header = New-Object System.Windows.Controls.TextBlock
+    $header.Text = "Monitor $($mon.Index)  -  $($mon.Resolution)$(if ($mon.Primary) { '  (Primary)' })"
+    $header.Foreground = 'White'; $header.FontWeight = 'Bold'; $header.Margin = '0,0,0,6'
+    $panel.Children.Add($header) | Out-Null
+
+    $imgBorder = New-Object System.Windows.Controls.Border
+    $imgBorder.Height = 150; $imgBorder.Background = '#FF1E1E1E'; $imgBorder.CornerRadius = 4
+    $img = New-Object System.Windows.Controls.Image
+    $img.Stretch = 'Uniform'; $img.Margin = 2
+    $imgBorder.Child = $img
+    $panel.Children.Add($imgBorder) | Out-Null
+
+    $current = New-Object System.Windows.Controls.TextBlock
+    $current.Foreground = '#FFB0B0B0'; $current.FontSize = 11; $current.Margin = '0,4,0,6'
+    $current.TextTrimming = 'CharacterEllipsis'
+    $panel.Children.Add($current) | Out-Null
+
+    # folder row
+    $folderRow = New-Object System.Windows.Controls.DockPanel
+    $folderRow.Margin = '0,0,0,6'; $folderRow.LastChildFill = $true
+    $browse = New-Object System.Windows.Controls.Button
+    $browse.Content = 'Browse...'; $browse.Width = 70; $browse.Margin = '6,0,0,0'
+    [System.Windows.Controls.DockPanel]::SetDock($browse, 'Right')
+    $folder = New-Object System.Windows.Controls.TextBox
+    $folder.VerticalContentAlignment = 'Center'
+    $folderRow.Children.Add($browse) | Out-Null
+    $folderRow.Children.Add($folder) | Out-Null
+    $panel.Children.Add($folderRow) | Out-Null
+
+    # interval + include row
+    $optRow = New-Object System.Windows.Controls.DockPanel
+    $optRow.LastChildFill = $false
+    $include = New-Object System.Windows.Controls.CheckBox
+    $include.Content = 'Include'; $include.Foreground = 'White'; $include.IsChecked = $true
+    $include.VerticalAlignment = 'Center'
+    [System.Windows.Controls.DockPanel]::SetDock($include, 'Left')
+    $ivLabel = New-Object System.Windows.Controls.TextBlock
+    $ivLabel.Text = 'Interval:'; $ivLabel.Foreground = 'White'; $ivLabel.VerticalAlignment = 'Center'
+    $ivLabel.Margin = '0,0,6,0'
+    [System.Windows.Controls.DockPanel]::SetDock($ivLabel, 'Right')
+    $interval = New-Object System.Windows.Controls.TextBox
+    $interval.Text = '30m'; $interval.Width = 60; $interval.VerticalContentAlignment = 'Center'
+    [System.Windows.Controls.DockPanel]::SetDock($interval, 'Right')
+    $optRow.Children.Add($include) | Out-Null
+    $optRow.Children.Add($interval) | Out-Null   # docked right-most
+    $optRow.Children.Add($ivLabel) | Out-Null
+    $panel.Children.Add($optRow) | Out-Null
+
+    $border.Child = $panel
+    $cards.Children.Add($border) | Out-Null
+
+    $row = [pscustomobject]@{
+        Index = $mon.Index; MonitorId = $mon.MonitorId
+        Folder = $folder; Interval = $interval; Include = $include
+        Image = $img; Current = $current
+    }
+    $browse.Tag = $folder
+    $browse.Add_Click({
+        $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+        if ($this.Tag.Text.Trim()) { $dlg.SelectedPath = $this.Tag.Text.Trim() }
+        if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $this.Tag.Text = $dlg.SelectedPath }
+    })
+
+    Update-RowPreview $row
+    $script:rows += $row
+}
+
+# --- Actions -----------------------------------------------------------------
+
+$btnRefresh.Add_Click({
+    foreach ($r in $script:rows) { Update-RowPreview $r }
+    Set-Status 'Previews refreshed.'
+})
+
+$btnSet.Add_Click({
+    $map = Get-IncludedMap
+    if ($map.Count -eq 0) { Set-Status 'Pick a folder and check "Include" on at least one screen.' '#FFE0A030'; return }
+    try {
+        Update-WallpaperMap -Map $map
+        foreach ($r in $script:rows) { if ($map.ContainsKey($r.Index)) { Update-RowPreview $r } }
+        Set-Status "Set $($map.Count) screen(s) at $((Get-Date).ToString('HH:mm:ss'))."
+    } catch { Set-Status "Error: $($_.Exception.Message)" '#FFE05050' }
+})
+
+$btnStart.Add_Click({
+    $map = Get-IncludedMap
+    if ($map.Count -eq 0) { Set-Status 'Pick a folder and check "Include" on at least one screen.' '#FFE0A030'; return }
+    try {
+        $now = Get-Date
+        $script:schedule = @{}
+        foreach ($r in $script:rows) {
+            if (-not $map.ContainsKey($r.Index)) { continue }
+            $span = ConvertTo-Interval -Interval $r.Interval.Text.Trim()
+            $script:schedule[$r.Index] = [pscustomobject]@{ Folder = $map[$r.Index]; Span = $span; NextFire = $now }
+        }
+    } catch { Set-Status "Bad interval: $($_.Exception.Message)" '#FFE05050'; return }
+
+    $script:timer.Start()
+    $btnStart.IsEnabled = $false; $btnStop.IsEnabled = $true
+    $btnSet.IsEnabled = $false; $btnRegister.IsEnabled = $false
+    $summary = ($script:schedule.Keys | Sort-Object | ForEach-Object { "mon $_ /$($script:schedule[$_].Span)" }) -join ', '
+    Set-Status "Loop running: $summary. First change on next tick."
+})
+
+$btnStop.Add_Click({
+    $script:timer.Stop()
+    $btnStart.IsEnabled = $true; $btnStop.IsEnabled = $false
+    $btnSet.IsEnabled = $true; $btnRegister.IsEnabled = $true
+    Set-Status 'Loop stopped.'
+})
+
+$btnRegister.Add_Click({
+    $map = Get-IncludedMap
+    if ($map.Count -eq 0) { Set-Status 'Pick a folder and check "Include" on at least one screen.' '#FFE0A030'; return }
+    $imap = @{}
+    foreach ($r in $script:rows) { if ($map.ContainsKey($r.Index)) { $imap[$r.Index] = $r.Interval.Text.Trim() } }
+    try {
+        & (Join-Path $PSScriptRoot 'Register-WallpapersTask.ps1') -Map $map -IntervalMap $imap | Out-Null
+        Set-Status "Registered $($map.Count) background task(s) (WallpaperChanger_*)."
+    } catch { Set-Status "Error: $($_.Exception.Message)" '#FFE05050' }
+})
+
+$btnUnregister.Add_Click({
+    try {
+        & (Join-Path $PSScriptRoot 'Register-WallpapersTask.ps1') -Unregister | Out-Null
+        Set-Status 'Removed background tasks (WallpaperChanger_*).'
+    } catch { Set-Status "Error: $($_.Exception.Message)" '#FFE05050' }
+})
+
+# --- Loop timer (keeps the UI responsive) ------------------------------------
+
+$script:timer = New-Object System.Windows.Threading.DispatcherTimer
+$script:timer.Interval = [TimeSpan]::FromSeconds(1)
+$script:timer.Add_Tick({
+    if (-not $script:schedule) { return }
+    $now = Get-Date
+    foreach ($key in @($script:schedule.Keys)) {
+        $item = $script:schedule[$key]
+        if ($now -ge $item.NextFire) {
+            try {
+                Update-WallpaperMap -Map @{ $key = $item.Folder }
+                $r = $script:rows | Where-Object { $_.Index -eq $key }
+                if ($r) { Update-RowPreview $r }
+            } catch { Set-Status "Monitor ${key}: $($_.Exception.Message)" '#FFE05050' }
+            $item.NextFire = $now.Add($item.Span)
+        }
+    }
+})
+
+$window.Add_Closed({ if ($script:timer) { $script:timer.Stop() } })
+
+$window.ShowDialog() | Out-Null

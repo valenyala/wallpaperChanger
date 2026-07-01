@@ -29,6 +29,12 @@ Scheduled-task gotcha: `RepetitionDuration` of `[TimeSpan]::MaxValue` is rejecte
 
 `-Monitor` accepts `All` (default), `Primary`, or a 0-based index matching `IDesktopWallpaper`'s device-path order (which is **not** guaranteed to match Windows Settings' display numbering).
 
+## UI
+
+- **`WallpaperUI.ps1`** — a WPF front-end (built programmatically in PowerShell; no XAML file, no build step). One card per monitor (live wallpaper preview via `BitmapImage` with `OnLoad` caching so files aren't locked, folder `Browse…` via WinForms `FolderBrowserDialog`, interval box). Buttons map to the same operations as the CLI: **Set Now** (`Update-WallpaperMap`), **Start/Stop Loop**, **Register/Unregister Tasks** (shells out to `Register-WallpapersTask.ps1`), **Refresh**. Two constraints handled up top: (1) WPF needs an STA thread — the script relaunches itself with `-STA` if started in MTA; (2) the live loop uses a `DispatcherTimer` (1s tick, per-monitor next-fire schedule) rather than a blocking `while` loop so the window stays responsive. Reads each monitor's current wallpaper back via `[WallpaperEngine.Wallpaper]::Get` to refresh previews after a change.
+
+To smoke-test the UI headlessly, copy the script and replace the trailing `$window.ShowDialog()` with a short `DispatcherTimer` that raises button `Click` events and then calls `$window.Close()`. Build the copy with `Substring` on the marker string, **not** PowerShell `-replace` (the harness text contains `$`, which `-replace` treats as capture-group refs), and place the copy in the repo dir so `$PSScriptRoot` resolves the module.
+
 ## Running / manual testing
 
 ```powershell

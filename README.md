@@ -19,6 +19,22 @@ with **true per-monitor targeting** and **no immediate repeats**.
 
 Every script supports `-Help` (also `-h` / `--help`) for inline usage.
 
+## GUI
+
+```powershell
+.\WallpaperUI.ps1
+```
+
+Opens a window with one card per monitor — a live wallpaper preview, a **Browse**
+folder picker, and an interval. From there:
+
+- **Set Now** — set every included screen once.
+- **Start / Stop Loop** — rotate live in the window, each screen on its own interval.
+- **Register Tasks / Unregister** — create or remove persistent background tasks.
+- **Refresh** — reload the previews.
+
+Everything the GUI does is also available on the command line, below.
+
 ## Quick start
 
 ```powershell
