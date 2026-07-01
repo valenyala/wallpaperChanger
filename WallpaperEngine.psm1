@@ -171,9 +171,13 @@ function Get-Monitors {
     #>
     Initialize-Interop
     $count = [WallpaperEngine.Wallpaper]::MonitorCount()
+    if ($count -eq 0) { throw 'No monitors reported by IDesktopWallpaper.' }
     for ($i = 0; $i -lt $count; $i++) {
         $id = [WallpaperEngine.Wallpaper]::MonitorId([uint32]$i)
-        $r = [WallpaperEngine.Wallpaper]::Rect($id)
+        # GetMonitorDevicePathCount counts detached monitors too, but GetMonitorRECT
+        # fails for any monitor not part of the current desktop; skip those.
+        try   { $r = [WallpaperEngine.Wallpaper]::Rect($id) }
+        catch { continue }
         [pscustomobject]@{
             Index      = $i
             Position   = '{0},{1}' -f $r[0], $r[1]
