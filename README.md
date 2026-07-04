@@ -1,15 +1,19 @@
 # wallpaperChanger
 
 A wallpaper engine for Windows, written in PowerShell. Point it at a folder and an
-interval and it rotates a screen's wallpaper to a random image from that folder —
-with **true per-monitor targeting** and **no immediate repeats**.
+interval and it rotates a screen's wallpaper through the images in that folder —
+with **true per-monitor targeting** and **shuffle-bag rotation** (every image is
+shown once before any repeats).
 
 ## Features
 
 - Per-monitor control (each screen can have its own folder and its own interval)
-- Random selection that never repeats the same image twice in a row per screen
+- Shuffle-bag rotation: shuffles the folder into a playlist and shows each image
+  once per cycle before rescanning and reshuffling — so nothing repeats until the
+  whole folder has been shown, and never twice in a row
 - Three ways to run: one-shot, a foreground loop, or a persistent scheduled task
-- State persists across runs, so the no-repeat rule survives reboots and task fires
+- A double-clickable GUI (`WallpaperUI.exe`) plus a full command-line interface
+- State persists across runs, so the rotation survives reboots and task fires
 - No dependencies, no build step — just PowerShell scripts
 
 ## Requirements
@@ -21,9 +25,8 @@ Every script supports `-Help` (also `-h` / `--help`) for inline usage.
 
 ## GUI
 
-```powershell
-.\WallpaperUI.ps1
-```
+**Double-click `WallpaperUI.exe`** in File Explorer to open the UI — no console
+window, nothing to type. (Or run `.\WallpaperUI.ps1` from a shell.)
 
 Opens a window with one card per monitor — a live wallpaper preview, a **Browse**
 folder picker, and an interval. From there:
@@ -33,7 +36,12 @@ folder picker, and an interval. From there:
 - **Register Tasks / Unregister** — create or remove persistent background tasks.
 - **Refresh** — reload the previews.
 
-Everything the GUI does is also available on the command line, below.
+Each monitor's folder, interval, and *Include* choice are remembered between
+sessions. Everything the GUI does is also available on the command line, below.
+
+`WallpaperUI.exe` is a tiny launcher that just runs `WallpaperUI.ps1` from the same
+folder — keep them together. Rebuild it with `.\Build-WallpaperUI.ps1` only if you
+change the launcher itself; editing the UI script needs no rebuild.
 
 ## Quick start
 
@@ -107,6 +115,9 @@ interval even across reboots.
 | `Register-WallpaperTask.ps1` | Register/remove a single background scheduled task |
 | `Register-WallpapersTask.ps1` | Register/remove one background task per screen |
 | `Get-Monitors.ps1` | List monitors and their indexes |
+| `WallpaperUI.ps1` | Graphical front-end (WPF) for everything above |
+| `WallpaperUI.exe` | Double-clickable, no-console launcher for `WallpaperUI.ps1` |
+| `Build-WallpaperUI.ps1` | Rebuild `WallpaperUI.exe` (only if the launcher changes) |
 | `WallpaperEngine.psm1` | Shared module (all the logic lives here) |
 
 ## Options
@@ -124,4 +135,5 @@ interval even across reboots.
 
 - Monitor indexes follow the `IDesktopWallpaper` device order, which may differ
   from the display numbers in Windows Settings. Run `.\Get-Monitors.ps1` to map them.
-- Last-shown state is stored in `%LOCALAPPDATA%\wallpaperChanger\state.json`.
+- Rotation state (the remaining shuffle-bag queue per monitor+folder) is stored in
+  `%LOCALAPPDATA%\wallpaperChanger\state.json`.
