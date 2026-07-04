@@ -37,6 +37,9 @@ No-flash launch: running `powershell.exe -WindowStyle Hidden` from a task still 
 
 To smoke-test the UI headlessly, copy the script and replace the trailing `$window.ShowDialog()` with a short `DispatcherTimer` that raises button `Click` events and then calls `$window.Close()`. Build the copy with `Substring` on the marker string, **not** PowerShell `-replace` (the harness text contains `$`, which `-replace` treats as capture-group refs), and place the copy in the repo dir so `$PSScriptRoot` resolves the module.
 
+- **`WallpaperUI.exe`** — a double-clickable launcher so the UI opens straight from File Explorer with no console window. It is **not** a compiled copy of the UI: it is a ~4.5 KB Windows-subsystem (no-console) C# stub that locates `WallpaperUI.ps1` **next to itself** and starts it via `powershell.exe -Sta -WindowStyle Hidden -File …` with `UseShellExecute=false` + `CreateNoWindow=true` (so no console is ever drawn) — `WallpaperUI.ps1` stays the single source of truth. Keep the `.exe` in the same folder as the scripts.
+- **`Build-WallpaperUI.ps1`** — regenerates `WallpaperUI.exe` from the embedded C# launcher source. `Add-Type -OutputType WindowsApplication` only yields a real no-console `.exe` under **Windows PowerShell 5.1** (.NET Framework); PowerShell 7 rejects that output type, so the script relaunches itself under `powershell.exe` when run from `pwsh`. You only need to rebuild if you change the launcher stub — editing `WallpaperUI.ps1` needs no rebuild.
+
 ## Running / manual testing
 
 ```powershell
