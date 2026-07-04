@@ -124,7 +124,12 @@ function Get-ImageFiles {
 
 function Get-State {
     if (Test-Path -LiteralPath $script:StatePath) {
-        try { return Get-Content -LiteralPath $script:StatePath -Raw | ConvertFrom-Json } catch { }
+        # An empty or "null" file parses to $null (ConvertFrom-Json doesn't throw
+        # on whitespace in PS7), so fall through to the empty-object default.
+        try {
+            $parsed = Get-Content -LiteralPath $script:StatePath -Raw | ConvertFrom-Json
+            if ($null -ne $parsed) { return $parsed }
+        } catch { }
     }
     return [pscustomobject]@{}
 }
