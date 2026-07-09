@@ -39,6 +39,25 @@ folder picker, and an interval. From there:
 Each monitor's folder, interval, and *Include* choice are remembered between
 sessions. Everything the GUI does is also available on the command line, below.
 
+### Runs in the system tray
+
+The window **minimizes (and closes) to the system tray** and keeps rotating in the
+background — the loop doesn't stop just because the window is out of sight.
+Right-click the tray icon to **Open**, **Start / Stop Loop**, or **Exit** (Exit is
+the only thing that actually quits), or double-click it to open the window.
+
+### Start it with Windows (optional)
+
+Launch straight into the tray and auto-start rotation (for every screen with a
+saved folder and *Include* checked):
+
+```powershell
+.\WallpaperUI.exe -Minimized      # or:  .\WallpaperUI.ps1 -Minimized
+```
+
+To run it at login, press <kbd>Win</kbd>+<kbd>R</kbd>, type `shell:startup`, and drop
+a shortcut to `WallpaperUI.exe` there with `-Minimized` added to the target.
+
 `WallpaperUI.exe` is a tiny launcher that just runs `WallpaperUI.ps1` from the same
 folder — keep them together. Rebuild it with `.\Build-WallpaperUI.ps1` only if you
 change the launcher itself; editing the UI script needs no rebuild.

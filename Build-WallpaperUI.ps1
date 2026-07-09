@@ -46,7 +46,7 @@ using System.Windows.Forms;
 static class WallpaperUiLauncher
 {
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
         try
         {
@@ -59,10 +59,22 @@ static class WallpaperUiLauncher
                     "Wallpaper Changer", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
+            // Pass -Minimized through to the script (e.g. WallpaperUI.exe -Minimized
+            // in a startup shortcut) so it starts hidden in the tray.
+            string extra = "";
+            foreach (string a in args)
+            {
+                if (a.Equals("-Minimized", StringComparison.OrdinalIgnoreCase) ||
+                    a.Equals("--minimized", StringComparison.OrdinalIgnoreCase) ||
+                    a.Equals("/minimized", StringComparison.OrdinalIgnoreCase))
+                {
+                    extra = " -Minimized";
+                }
+            }
             var psi = new ProcessStartInfo
             {
                 FileName = "powershell.exe",
-                Arguments = "-NoProfile -ExecutionPolicy Bypass -Sta -WindowStyle Hidden -File \"" + script + "\"",
+                Arguments = "-NoProfile -ExecutionPolicy Bypass -Sta -WindowStyle Hidden -File \"" + script + "\"" + extra,
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 WorkingDirectory = dir

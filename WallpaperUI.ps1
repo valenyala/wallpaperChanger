@@ -8,6 +8,7 @@
 #>
 [CmdletBinding()]
 param(
+    [switch] $Minimized,
     [Alias('h')][switch] $Help,
     [Parameter(ValueFromRemainingArguments = $true)] $Rest
 )
@@ -24,8 +25,13 @@ interval. Buttons:
     Unregister       remove those tasks
     Refresh          reload the current wallpaper previews
 
+The window minimizes (and closes) to the system tray and keeps rotating in the
+background; right-click the tray icon to open it again or Exit.
+
 USAGE
     .\WallpaperUI.ps1
+    .\WallpaperUI.ps1 -Minimized   # start hidden in the tray and auto-run the loop
+                                    # (for any screen with a saved folder + Include)
 '@
     return
 }
@@ -274,9 +280,12 @@ $btnSet.Add_Click({
     } catch { Set-Status "Error: $($_.Exception.Message)" '#FFE05050' }
 })
 
-$btnStart.Add_Click({
+function Start-Rotation {
+    # Build the per-monitor schedule and start the tick timer. Shared by the
+    # Start button, the tray menu, and -Minimized startup. Returns $true if the
+    # loop actually started.
     $map = Get-IncludedMap
-    if ($map.Count -eq 0) { Set-Status 'Pick a folder and check "Include" on at least one screen.' '#FFE0A030'; return }
+    if ($map.Count -eq 0) { Set-Status 'Pick a folder and check "Include" on at least one screen.' '#FFE0A030'; return $false }
     try {
         $now = Get-Date
         $script:schedule = @{}
@@ -285,21 +294,27 @@ $btnStart.Add_Click({
             $span = ConvertTo-Interval -Interval $r.Interval.Text.Trim()
             $script:schedule[$r.Index] = [pscustomobject]@{ Folder = $map[$r.Index]; Span = $span; NextFire = $now }
         }
-    } catch { Set-Status "Bad interval: $($_.Exception.Message)" '#FFE05050'; return }
+    } catch { Set-Status "Bad interval: $($_.Exception.Message)" '#FFE05050'; return $false }
 
     $script:timer.Start()
     $btnStart.IsEnabled = $false; $btnStop.IsEnabled = $true
     $btnSet.IsEnabled = $false; $btnRegister.IsEnabled = $false
+    Sync-TrayMenu
     $summary = ($script:schedule.Keys | Sort-Object | ForEach-Object { "mon $_ /$($script:schedule[$_].Span)" }) -join ', '
     Set-Status "Loop running: $summary. First change on next tick."
-})
+    return $true
+}
 
-$btnStop.Add_Click({
+function Stop-Rotation {
     $script:timer.Stop()
     $btnStart.IsEnabled = $true; $btnStop.IsEnabled = $false
     $btnSet.IsEnabled = $true; $btnRegister.IsEnabled = $true
+    Sync-TrayMenu
     Set-Status 'Loop stopped.'
-})
+}
+
+$btnStart.Add_Click({ Start-Rotation | Out-Null })
+$btnStop.Add_Click({ Stop-Rotation })
 
 $btnRegister.Add_Click({
     $map = Get-IncludedMap
@@ -339,6 +354,116 @@ $script:timer.Add_Tick({
     }
 })
 
-$window.Add_Closed({ if ($script:timer) { $script:timer.Stop() }; Save-UISettings })
+# --- System-tray integration -------------------------------------------------
+# The window hides to the tray (on Minimize and on Close) and keeps rotating in
+# the background via the DispatcherTimer; the process stays alive because the
+# tray icon's context menu "Exit" is the only real quit. A WinForms NotifyIcon
+# works under WPF because the Dispatcher pumps this thread's Win32 messages.
 
-$window.ShowDialog() | Out-Null
+function New-AppIcon {
+    # Draw a small "photo" glyph so the tray icon looks intentional (no asset file).
+    $bmp = New-Object System.Drawing.Bitmap 32, 32
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $g.Clear([System.Drawing.Color]::Transparent)
+    $bg = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 42, 130, 180))
+    $g.FillRectangle($bg, 2, 2, 28, 28)
+    $white = [System.Drawing.Brushes]::White
+    $g.FillEllipse($white, 20, 6, 5, 5)                          # sun
+    $pts = @(
+        (New-Object System.Drawing.Point 6, 25),
+        (New-Object System.Drawing.Point 14, 14),
+        (New-Object System.Drawing.Point 19, 19),
+        (New-Object System.Drawing.Point 26, 25)
+    )
+    $g.FillPolygon($white, $pts)                                 # mountain
+    $g.Dispose(); $bg.Dispose()
+    $icon = [System.Drawing.Icon]::FromHandle($bmp.GetHicon())
+    $bmp.Dispose()
+    return $icon
+}
+
+function Show-MainWindow {
+    $window.Show()
+    $window.Visibility = [System.Windows.Visibility]::Visible   # Show() alone doesn't re-show a hidden window reliably
+    if ($window.WindowState -eq [System.Windows.WindowState]::Minimized) {
+        $window.WindowState = [System.Windows.WindowState]::Normal
+    }
+    $window.ShowInTaskbar = $true
+    $window.Activate() | Out-Null
+}
+
+function Hide-ToTray {
+    $window.Hide()
+    $window.ShowInTaskbar = $false
+    if (-not $script:trayHintShown) {
+        $script:notify.ShowBalloonTip(2500, 'Wallpaper Changer',
+            'Still running here. Right-click for options, or double-click to open.',
+            [System.Windows.Forms.ToolTipIcon]::Info)
+        $script:trayHintShown = $true
+    }
+}
+
+function Sync-TrayMenu {
+    if ($script:miStart) { $script:miStart.Enabled = -not $script:timer.IsEnabled }
+    if ($script:miStop)  { $script:miStop.Enabled  = [bool] $script:timer.IsEnabled }
+}
+
+function Exit-App {
+    # Real quit: let the (non-cancelled) Closed handler tear everything down.
+    $script:reallyExit = $true
+    $window.Close()
+}
+
+$script:reallyExit   = $false
+$script:trayHintShown = $false
+$script:notify = New-Object System.Windows.Forms.NotifyIcon
+$script:notify.Icon = New-AppIcon
+$script:notify.Text = 'Wallpaper Changer'
+$script:notify.Visible = $true
+
+$trayMenu = New-Object System.Windows.Forms.ContextMenuStrip
+$miOpen = $trayMenu.Items.Add('Open')
+$null = $trayMenu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+$script:miStart = $trayMenu.Items.Add('Start Loop')
+$script:miStop  = $trayMenu.Items.Add('Stop Loop')
+$null = $trayMenu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
+$miExit = $trayMenu.Items.Add('Exit')
+$script:notify.ContextMenuStrip = $trayMenu
+
+$miOpen.Add_Click({ Show-MainWindow })
+$script:miStart.Add_Click({ Start-Rotation | Out-Null })
+$script:miStop.Add_Click({ Stop-Rotation })
+$miExit.Add_Click({ Exit-App })
+$script:notify.Add_MouseDoubleClick({ Show-MainWindow })
+Sync-TrayMenu
+
+# Minimize -> tray; the X button -> tray (unless we're really exiting).
+$window.Add_StateChanged({
+    if ($window.WindowState -eq [System.Windows.WindowState]::Minimized) { Hide-ToTray }
+})
+$window.Add_Closing({
+    param($s, $e)
+    if (-not $script:reallyExit) { $e.Cancel = $true; Hide-ToTray }
+})
+$window.Add_Closed({
+    if ($script:timer)  { $script:timer.Stop() }
+    Save-UISettings
+    if ($script:notify) { $script:notify.Visible = $false; $script:notify.Dispose() }
+    [System.Windows.Threading.Dispatcher]::CurrentDispatcher.InvokeShutdown()
+})
+
+# --- Show and run ------------------------------------------------------------
+# Non-modal Show() + a Dispatcher message loop (not ShowDialog) so the window can
+# hide to the tray while the process keeps running.
+$window.Show()
+if ($Minimized) {
+    # Defer the hide until the dispatcher is pumping: a synchronous Show()+Hide()
+    # leaves the window unable to re-show from the tray. Minimize first so the
+    # brief pre-hide flash is just a taskbar button, not a centered window.
+    $window.WindowState = [System.Windows.WindowState]::Minimized
+    $window.Dispatcher.BeginInvoke(
+        [System.Windows.Threading.DispatcherPriority]::Background,
+        [action]{ Hide-ToTray; Start-Rotation | Out-Null }) | Out-Null
+}
+[System.Windows.Threading.Dispatcher]::Run()
