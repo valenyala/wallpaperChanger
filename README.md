@@ -12,6 +12,8 @@ shown once before any repeats).
   once per cycle before rescanning and reshuffling — so nothing repeats until the
   whole folder has been shown, and never twice in a row
 - Three ways to run: one-shot, a foreground loop, or a persistent scheduled task
+- A matching **screensaver** (`WallpaperSaver.scr`) that slideshows on **every
+  monitor at once** — the built-in Photos screensaver only covers one
 - A double-clickable GUI (`WallpaperUI.exe`) plus a full command-line interface
 - State persists across runs, so the rotation survives reboots and task fires
 - No dependencies, no build step — just PowerShell scripts
@@ -29,12 +31,16 @@ Every script supports `-Help` (also `-h` / `--help`) for inline usage.
 window, nothing to type. (Or run `.\WallpaperUI.ps1` from a shell.)
 
 Opens a window with one card per monitor — a live wallpaper preview, a **Browse**
-folder picker, and an interval. From there:
+folder picker, and an interval you set entirely with the mouse (a number dropdown
+plus a min/hours/days dropdown; the number can also be typed). From there:
 
 - **Set Now** — set every included screen once.
 - **Start / Stop Loop** — rotate live in the window, each screen on its own interval.
 - **Register Tasks / Unregister** — create or remove persistent background tasks.
 - **Refresh** — reload the previews.
+- **Screensaver row** — enable/disable the multi-monitor screensaver (same
+  per-screen folders as the cards), set its idle timeout and per-image seconds,
+  or **Try Now** to launch it instantly.
 
 Each monitor's folder, interval, and *Include* choice are remembered between
 sessions. Everything the GUI does is also available on the command line, below.
@@ -123,6 +129,33 @@ folder per screen**, use a `monitor -> folder` hashtable (`-Map`). Keys are a
 screen (default prefix `WallpaperChanger`), so each screen rotates on its own
 interval even across reboots.
 
+## Screensaver: slideshow on every monitor
+
+Windows' built-in Photos screensaver only plays on one display and leaves the
+rest black. `WallpaperSaver.scr` opens a fullscreen slideshow on **every**
+monitor, and each monitor uses the folder you saved for it in the Wallpaper UI
+(so your wallpaper folders and screensaver folders stay in sync automatically).
+
+```powershell
+# Build it and make it the active Windows screensaver
+.\Set-Screensaver.ps1 -Timeout 10m -IntervalSeconds 15
+
+# Try it immediately (move the mouse to exit)
+.\Set-Screensaver.ps1 -Test
+
+# Back to no screensaver
+.\Set-Screensaver.ps1 -Unregister
+```
+
+- `-Timeout` — idle time before it starts (`10m`, `1h`; omit to keep the current
+  Windows setting). `-IntervalSeconds` — how long each image stays up.
+- `-DefaultFolder <path>` — fallback for monitors with no folder saved in the UI.
+- `-RequirePassword` — show the logon screen on resume.
+- Shuffle-bag order, same as the wallpaper engine: everything shows once before
+  anything repeats, never the same image twice in a row.
+- It's a normal Windows screensaver: you can also pick "WallpaperSaver" in
+  Settings > Personalization > Lock screen > Screen saver.
+
 ## Scripts
 
 | Script | Purpose |
@@ -137,6 +170,9 @@ interval even across reboots.
 | `WallpaperUI.ps1` | Graphical front-end (WPF) for everything above |
 | `WallpaperUI.exe` | Double-clickable, no-console launcher for `WallpaperUI.ps1` |
 | `Build-WallpaperUI.ps1` | Rebuild `WallpaperUI.exe` (only if the launcher changes) |
+| `WallpaperSaver.scr` | Screensaver: fullscreen slideshow on every monitor |
+| `Set-Screensaver.ps1` | Register/remove `WallpaperSaver.scr` as the Windows screensaver |
+| `Build-WallpaperSaver.ps1` | Rebuild `WallpaperSaver.scr` from its C# source |
 | `WallpaperEngine.psm1` | Shared module (all the logic lives here) |
 
 ## Options

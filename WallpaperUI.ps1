@@ -25,6 +25,10 @@ interval. Buttons:
     Unregister       remove those tasks
     Refresh          reload the current wallpaper previews
 
+Screensaver row: enable/disable WallpaperSaver.scr (slideshow on every monitor,
+same per-screen folders as the cards), set its idle timeout and per-image
+seconds, or launch it immediately with Try Now.
+
 The window minimizes (and closes) to the system tray and keeps rotating in the
 background; right-click the tray icon to open it again or Exit.
 
@@ -66,6 +70,19 @@ if (-not ('WallpaperEngine.Wallpaper' -as [type])) {
     <Border DockPanel.Dock="Bottom" Background="#FF1E1E1E" CornerRadius="4" Padding="8,5" Margin="0,10,0,0">
       <TextBlock x:Name="Status" Foreground="#FF7EC699" Text="Ready."/>
     </Border>
+    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,8,0,0">
+      <TextBlock Text="Screensaver:" Foreground="White" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,10,0"/>
+      <TextBlock Text="start after" Foreground="#FFB0B0B0" VerticalAlignment="Center" Margin="0,0,4,0"/>
+      <ComboBox x:Name="SaverTimeoutNum" IsEditable="True" Width="48" VerticalContentAlignment="Center"/>
+      <ComboBox x:Name="SaverTimeoutUnit" Width="62" Margin="4,0,0,0" VerticalContentAlignment="Center"/>
+      <TextBlock Text="idle, image every" Foreground="#FFB0B0B0" VerticalAlignment="Center" Margin="6,0,4,0"/>
+      <ComboBox x:Name="SaverIntervalNum" IsEditable="True" Width="48" VerticalContentAlignment="Center"/>
+      <ComboBox x:Name="SaverIntervalUnit" Width="58" Margin="4,0,10,0" VerticalContentAlignment="Center"/>
+      <Button x:Name="BtnSaverEnable" Content="Enable" Width="80" Height="26" Margin="0,0,8,0"/>
+      <Button x:Name="BtnSaverTest" Content="Try Now" Width="80" Height="26" Margin="0,0,8,0"/>
+      <Button x:Name="BtnSaverDisable" Content="Disable" Width="80" Height="26"/>
+      <TextBlock x:Name="SaverState" Foreground="#FFB0B0B0" VerticalAlignment="Center" Margin="12,0,0,0"/>
+    </StackPanel>
     <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,10,0,0">
       <Button x:Name="BtnSet" Content="Set Now" Width="90" Height="30" Margin="0,0,8,0"/>
       <Button x:Name="BtnStart" Content="Start Loop" Width="90" Height="30" Margin="0,0,8,0"/>
@@ -94,6 +111,14 @@ $btnStop      = $window.FindName('BtnStop')
 $btnRegister  = $window.FindName('BtnRegister')
 $btnUnregister= $window.FindName('BtnUnregister')
 $btnRefresh   = $window.FindName('BtnRefresh')
+$saverTimeoutNum  = $window.FindName('SaverTimeoutNum')
+$saverTimeoutUnit = $window.FindName('SaverTimeoutUnit')
+$saverIntervalNum = $window.FindName('SaverIntervalNum')
+$saverIntervalUnit= $window.FindName('SaverIntervalUnit')
+$btnSaverEnable  = $window.FindName('BtnSaverEnable')
+$btnSaverTest    = $window.FindName('BtnSaverTest')
+$btnSaverDisable = $window.FindName('BtnSaverDisable')
+$saverState      = $window.FindName('SaverState')
 
 $script:rows = @()
 $script:schedule = $null
@@ -135,6 +160,53 @@ function Get-IncludedMap {
     return $map
 }
 
+# --- Number + unit time pickers -----------------------------------------------
+# Every time input is an editable number ComboBox plus a unit ComboBox, both
+# mouse-selectable. They serialize back to the engine's canonical "30m"/"2h"/"1d"
+# strings, so ui-settings.json and everything downstream stay unchanged.
+
+function New-NumberBox([string[]] $Presets, [string] $Text, [int] $Width = 48) {
+    $cb = New-Object System.Windows.Controls.ComboBox
+    $cb.IsEditable = $true; $cb.Width = $Width; $cb.VerticalContentAlignment = 'Center'
+    foreach ($p in $Presets) { [void]$cb.Items.Add($p) }
+    $cb.Text = $Text
+    return $cb
+}
+
+function New-UnitBox([string[]] $Units, [string] $Selected, [int] $Width = 62) {
+    $cb = New-Object System.Windows.Controls.ComboBox
+    $cb.Width = $Width; $cb.VerticalContentAlignment = 'Center'
+    foreach ($u in $Units) { [void]$cb.Items.Add($u) }
+    $cb.SelectedItem = $Selected
+    return $cb
+}
+
+function Split-Interval([string] $Text) {
+    # "30m" / "2h" / "1d" (bare number = minutes) -> { Num; Unit } for the pickers.
+    $m = [regex]::Match("$Text".Trim(), '^(?<n>\d+(?:\.\d+)?)\s*(?<u>[a-zA-Z]*)$')
+    if (-not $m.Success) { return $null }
+    $unit = switch -Regex ($m.Groups['u'].Value.ToLower()) {
+        '^(h|hr|hrs|hour|hours)$' { 'hours' }
+        '^(d|day|days)$'          { 'days' }
+        default                   { 'min' }
+    }
+    return [pscustomobject]@{ Num = $m.Groups['n'].Value; Unit = $unit }
+}
+
+function Join-Interval([string] $Num, [string] $Unit) {
+    $suffix = switch ($Unit) { 'hours' { 'h' } 'days' { 'd' } default { 'm' } }
+    return "$($Num.Trim())$suffix"
+}
+
+function Get-RowInterval($Row) {
+    return Join-Interval $Row.IntervalNum.Text $Row.IntervalUnit.SelectedItem
+}
+
+function Save-UISettingsDeferred {
+    # ComboBox SelectionChanged fires before .Text syncs; save after the event settles.
+    $window.Dispatcher.BeginInvoke([action]{ Save-UISettings }) | Out-Null
+}
+
 # --- Per-monitor settings persistence ----------------------------------------
 # Remembers each screen's folder/interval/include across sessions, keyed by the
 # stable MonitorId (device path) rather than index, which can shift.
@@ -160,7 +232,7 @@ function Save-UISettings {
     foreach ($r in $script:rows) {
         $out[$r.MonitorId] = [pscustomobject]@{
             Folder   = $r.Folder.Text.Trim()
-            Interval = $r.Interval.Text.Trim()
+            Interval = (Get-RowInterval $r)
             Include  = [bool] $r.Include.IsChecked
         }
     }
@@ -223,11 +295,14 @@ foreach ($mon in (Get-Monitors)) {
     $ivLabel.Text = 'Interval:'; $ivLabel.Foreground = 'White'; $ivLabel.VerticalAlignment = 'Center'
     $ivLabel.Margin = '0,0,6,0'
     [System.Windows.Controls.DockPanel]::SetDock($ivLabel, 'Right')
-    $interval = New-Object System.Windows.Controls.TextBox
-    $interval.Text = '30m'; $interval.Width = 60; $interval.VerticalContentAlignment = 'Center'
-    [System.Windows.Controls.DockPanel]::SetDock($interval, 'Right')
+    $ivUnit = New-UnitBox @('min', 'hours', 'days') 'min'
+    [System.Windows.Controls.DockPanel]::SetDock($ivUnit, 'Right')
+    $ivNum = New-NumberBox @('1', '5', '10', '15', '30', '45', '60') '30'
+    $ivNum.Margin = '0,0,4,0'
+    [System.Windows.Controls.DockPanel]::SetDock($ivNum, 'Right')
     $optRow.Children.Add($include) | Out-Null
-    $optRow.Children.Add($interval) | Out-Null   # docked right-most
+    $optRow.Children.Add($ivUnit) | Out-Null   # docked right-most
+    $optRow.Children.Add($ivNum) | Out-Null
     $optRow.Children.Add($ivLabel) | Out-Null
     $panel.Children.Add($optRow) | Out-Null
 
@@ -238,13 +313,14 @@ foreach ($mon in (Get-Monitors)) {
     $saved = $script:settings[$mon.MonitorId]
     if ($saved) {
         if ($saved.Folder)                   { $folder.Text = $saved.Folder }
-        if ($saved.Interval)                 { $interval.Text = $saved.Interval }
+        $parsed = Split-Interval $saved.Interval
+        if ($parsed) { $ivNum.Text = $parsed.Num; $ivUnit.SelectedItem = $parsed.Unit }
         if ($null -ne $saved.Include)        { $include.IsChecked = [bool] $saved.Include }
     }
 
     $row = [pscustomobject]@{
         Index = $mon.Index; MonitorId = $mon.MonitorId
-        Folder = $folder; Interval = $interval; Include = $include
+        Folder = $folder; IntervalNum = $ivNum; IntervalUnit = $ivUnit; Include = $include
         Image = $img; Current = $current
     }
     $browse.Tag = $folder
@@ -255,7 +331,9 @@ foreach ($mon in (Get-Monitors)) {
     })
     # Persist edits as they happen so nothing is lost even without a clean close.
     $folder.Add_LostFocus({ Save-UISettings })
-    $interval.Add_LostFocus({ Save-UISettings })
+    $ivNum.Add_LostFocus({ Save-UISettings })
+    $ivNum.Add_SelectionChanged({ Save-UISettingsDeferred })
+    $ivUnit.Add_SelectionChanged({ Save-UISettingsDeferred })
     $include.Add_Checked({ Save-UISettings })
     $include.Add_Unchecked({ Save-UISettings })
 
@@ -291,7 +369,7 @@ function Start-Rotation {
         $script:schedule = @{}
         foreach ($r in $script:rows) {
             if (-not $map.ContainsKey($r.Index)) { continue }
-            $span = ConvertTo-Interval -Interval $r.Interval.Text.Trim()
+            $span = ConvertTo-Interval -Interval (Get-RowInterval $r)
             $script:schedule[$r.Index] = [pscustomobject]@{ Folder = $map[$r.Index]; Span = $span; NextFire = $now }
         }
     } catch { Set-Status "Bad interval: $($_.Exception.Message)" '#FFE05050'; return $false }
@@ -320,7 +398,7 @@ $btnRegister.Add_Click({
     $map = Get-IncludedMap
     if ($map.Count -eq 0) { Set-Status 'Pick a folder and check "Include" on at least one screen.' '#FFE0A030'; return }
     $imap = @{}
-    foreach ($r in $script:rows) { if ($map.ContainsKey($r.Index)) { $imap[$r.Index] = $r.Interval.Text.Trim() } }
+    foreach ($r in $script:rows) { if ($map.ContainsKey($r.Index)) { $imap[$r.Index] = Get-RowInterval $r } }
     try {
         & (Join-Path $PSScriptRoot 'Register-WallpapersTask.ps1') -Map $map -IntervalMap $imap | Out-Null
         Set-Status "Registered $($map.Count) background task(s) (WallpaperChanger_*)."
@@ -333,6 +411,102 @@ $btnUnregister.Add_Click({
         Set-Status 'Removed background tasks (WallpaperChanger_*).'
     } catch { Set-Status "Error: $($_.Exception.Message)" '#FFE05050' }
 })
+
+# --- Screensaver row -----------------------------------------------------------
+# Enable/Disable shell out to Set-Screensaver.ps1 (same folders as the cards:
+# the saver reads ui-settings.json itself); Try Now launches the .scr directly.
+
+$script:saverScr = Join-Path $PSScriptRoot 'WallpaperSaver.scr'
+
+function Confirm-SaverBuilt {
+    # Build the .scr on first use. In-process: the UI already runs under
+    # powershell.exe 5.1 via the launcher, so the build script compiles inline
+    # (no relaunch, no console flash).
+    if (-not (Test-Path -LiteralPath $script:saverScr)) {
+        Set-Status 'Building WallpaperSaver.scr...'
+        & (Join-Path $PSScriptRoot 'Build-WallpaperSaver.ps1') | Out-Null
+    }
+    return (Test-Path -LiteralPath $script:saverScr)
+}
+
+function Update-SaverState {
+    $desk = Get-ItemProperty 'HKCU:\Control Panel\Desktop' -ErrorAction SilentlyContinue
+    $cur = if ($desk) { $desk.'SCRNSAVE.EXE' } else { $null }
+    if ($cur -and ($cur -ieq $script:saverScr)) {
+        $mins = [Math]::Round([int]$desk.ScreenSaveTimeOut / 60, 1)
+        $saverState.Text = "On (all monitors, after ${mins}m idle)"
+        $saverState.Foreground = '#FF7EC699'
+    } elseif ($cur) {
+        $saverState.Text = "Off (current: $(Split-Path $cur -Leaf))"
+        $saverState.Foreground = '#FFB0B0B0'
+    } else {
+        $saverState.Text = 'Off'
+        $saverState.Foreground = '#FFB0B0B0'
+    }
+}
+
+# Populate the pickers, then prefill from what's already configured.
+foreach ($n in '1', '2', '5', '10', '15', '30', '60') { [void]$saverTimeoutNum.Items.Add($n) }
+foreach ($u in 'min', 'hours')                        { [void]$saverTimeoutUnit.Items.Add($u) }
+foreach ($n in '5', '10', '15', '20', '30', '60')     { [void]$saverIntervalNum.Items.Add($n) }
+foreach ($u in 'sec', 'min')                          { [void]$saverIntervalUnit.Items.Add($u) }
+$saverTimeoutNum.Text = '10'; $saverTimeoutUnit.SelectedItem = 'min'
+$saverIntervalNum.Text = '10'; $saverIntervalUnit.SelectedItem = 'sec'
+try {
+    $t = [int](Get-ItemProperty 'HKCU:\Control Panel\Desktop' -ErrorAction SilentlyContinue).ScreenSaveTimeOut
+    if ($t) {
+        if ($t % 3600 -eq 0) { $saverTimeoutNum.Text = "$($t / 3600)"; $saverTimeoutUnit.SelectedItem = 'hours' }
+        else { $saverTimeoutNum.Text = "$([Math]::Max(1, [Math]::Round($t / 60)))"; $saverTimeoutUnit.SelectedItem = 'min' }
+    }
+} catch { }
+try {
+    $ss = Get-Content -LiteralPath (Join-Path $script:SettingsDir 'saver-settings.json') -Raw -ErrorAction Stop | ConvertFrom-Json
+    $iv = [int]$ss.IntervalSeconds
+    if ($iv -ge 1) {
+        if ($iv % 60 -eq 0) { $saverIntervalNum.Text = "$($iv / 60)"; $saverIntervalUnit.SelectedItem = 'min' }
+        else { $saverIntervalNum.Text = "$iv"; $saverIntervalUnit.SelectedItem = 'sec' }
+    }
+} catch { }
+
+$btnSaverEnable.Add_Click({
+    $secs = 0
+    if (-not [int]::TryParse($saverIntervalNum.Text.Trim(), [ref]$secs) -or $secs -lt 1) {
+        Set-Status 'Screensaver "image every" must be a positive number.' '#FFE0A030'; return
+    }
+    if ($saverIntervalUnit.SelectedItem -eq 'min') { $secs *= 60 }
+    $timeoutArg = Join-Interval $saverTimeoutNum.Text $saverTimeoutUnit.SelectedItem
+    try {
+        Save-UISettings   # the saver reads per-monitor folders from ui-settings.json
+        if (-not (Confirm-SaverBuilt)) { Set-Status 'Could not build WallpaperSaver.scr.' '#FFE05050'; return }
+        & (Join-Path $PSScriptRoot 'Set-Screensaver.ps1') -Timeout $timeoutArg -IntervalSeconds $secs | Out-Null
+        Update-SaverState
+        Set-Status 'Screensaver enabled: slideshow on every monitor, same folders as the cards above.'
+    } catch { Set-Status "Error: $($_.Exception.Message)" '#FFE05050' }
+})
+
+$btnSaverTest.Add_Click({
+    try {
+        Save-UISettings
+        if (-not (Confirm-SaverBuilt)) { Set-Status 'Could not build WallpaperSaver.scr.' '#FFE05050'; return }
+        # CreateProcess directly (no ShellExecute): the .scr "open" verb varies by system.
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $script:saverScr
+        $psi.Arguments = '/s'
+        $psi.UseShellExecute = $false
+        [void][System.Diagnostics.Process]::Start($psi)
+        Set-Status 'Screensaver launched - move the mouse to exit it.'
+    } catch { Set-Status "Error: $($_.Exception.Message)" '#FFE05050' }
+})
+
+$btnSaverDisable.Add_Click({
+    try {
+        & (Join-Path $PSScriptRoot 'Set-Screensaver.ps1') -Unregister | Out-Null
+        Update-SaverState
+        Set-Status 'Screensaver set to (None).'
+    } catch { Set-Status "Error: $($_.Exception.Message)" '#FFE05050' }
+})
+
+Update-SaverState
 
 # --- Loop timer (keeps the UI responsive) ------------------------------------
 
