@@ -136,6 +136,11 @@ function Set-Preview($ImageCtrl, [string] $Path) {
             $bmp = New-Object System.Windows.Media.Imaging.BitmapImage
             $bmp.BeginInit()
             $bmp.CacheOption = [System.Windows.Media.Imaging.BitmapCacheOption]::OnLoad  # don't lock the file
+            # WPF also keeps its own process-wide cache keyed by UriSource, so
+            # reloading the same path after the file on disk changed (e.g. a
+            # folder was edited, or Refresh reset the rotation) would otherwise
+            # silently show the stale decoded bitmap instead of the new one.
+            $bmp.CreateOptions = [System.Windows.Media.Imaging.BitmapCreateOptions]::IgnoreImageCache
             $bmp.DecodePixelWidth = 300
             $bmp.UriSource = [Uri]::new($Path)
             $bmp.EndInit()
@@ -247,105 +252,131 @@ function Save-UISettings {
 $script:settings = Get-UISettings
 
 # --- Build one card per monitor ---------------------------------------------
+# A function (not just a startup loop) so Refresh can rescan and rebuild it
+# after monitors are plugged/unplugged, not just at launch.
 
-foreach ($mon in (Get-Monitors)) {
-    $border = New-Object System.Windows.Controls.Border
-    $border.Background = '#FF3C3C3C'; $border.CornerRadius = 6
-    $border.Margin = '0,0,12,12'; $border.Padding = 10; $border.Width = 288
+function Build-MonitorCards {
+    $cards.Children.Clear()
+    $script:rows = @()
 
-    $panel = New-Object System.Windows.Controls.StackPanel
+    foreach ($mon in (Get-Monitors)) {
+        $border = New-Object System.Windows.Controls.Border
+        $border.Background = '#FF3C3C3C'; $border.CornerRadius = 6
+        $border.Margin = '0,0,12,12'; $border.Padding = 10; $border.Width = 288
 
-    $header = New-Object System.Windows.Controls.TextBlock
-    $header.Text = "Monitor $($mon.Index)  -  $($mon.Resolution)$(if ($mon.Primary) { '  (Primary)' })"
-    $header.Foreground = 'White'; $header.FontWeight = 'Bold'; $header.Margin = '0,0,0,6'
-    $panel.Children.Add($header) | Out-Null
+        $panel = New-Object System.Windows.Controls.StackPanel
 
-    $imgBorder = New-Object System.Windows.Controls.Border
-    $imgBorder.Height = 150; $imgBorder.Background = '#FF1E1E1E'; $imgBorder.CornerRadius = 4
-    $img = New-Object System.Windows.Controls.Image
-    $img.Stretch = 'Uniform'; $img.Margin = 2
-    $imgBorder.Child = $img
-    $panel.Children.Add($imgBorder) | Out-Null
+        $header = New-Object System.Windows.Controls.TextBlock
+        $header.Text = "Monitor $($mon.Index)  -  $($mon.Resolution)$(if ($mon.Primary) { '  (Primary)' })"
+        $header.Foreground = 'White'; $header.FontWeight = 'Bold'; $header.Margin = '0,0,0,6'
+        $panel.Children.Add($header) | Out-Null
 
-    $current = New-Object System.Windows.Controls.TextBlock
-    $current.Foreground = '#FFB0B0B0'; $current.FontSize = 11; $current.Margin = '0,4,0,6'
-    $current.TextTrimming = 'CharacterEllipsis'
-    $panel.Children.Add($current) | Out-Null
+        $imgBorder = New-Object System.Windows.Controls.Border
+        $imgBorder.Height = 150; $imgBorder.Background = '#FF1E1E1E'; $imgBorder.CornerRadius = 4
+        $img = New-Object System.Windows.Controls.Image
+        $img.Stretch = 'Uniform'; $img.Margin = 2
+        $imgBorder.Child = $img
+        $panel.Children.Add($imgBorder) | Out-Null
 
-    # folder row
-    $folderRow = New-Object System.Windows.Controls.DockPanel
-    $folderRow.Margin = '0,0,0,6'; $folderRow.LastChildFill = $true
-    $browse = New-Object System.Windows.Controls.Button
-    $browse.Content = 'Browse...'; $browse.Width = 70; $browse.Margin = '6,0,0,0'
-    [System.Windows.Controls.DockPanel]::SetDock($browse, 'Right')
-    $folder = New-Object System.Windows.Controls.TextBox
-    $folder.VerticalContentAlignment = 'Center'
-    $folderRow.Children.Add($browse) | Out-Null
-    $folderRow.Children.Add($folder) | Out-Null
-    $panel.Children.Add($folderRow) | Out-Null
+        $current = New-Object System.Windows.Controls.TextBlock
+        $current.Foreground = '#FFB0B0B0'; $current.FontSize = 11; $current.Margin = '0,4,0,6'
+        $current.TextTrimming = 'CharacterEllipsis'
+        $panel.Children.Add($current) | Out-Null
 
-    # interval + include row
-    $optRow = New-Object System.Windows.Controls.DockPanel
-    $optRow.LastChildFill = $false
-    $include = New-Object System.Windows.Controls.CheckBox
-    $include.Content = 'Include'; $include.Foreground = 'White'; $include.IsChecked = $true
-    $include.VerticalAlignment = 'Center'
-    [System.Windows.Controls.DockPanel]::SetDock($include, 'Left')
-    $ivLabel = New-Object System.Windows.Controls.TextBlock
-    $ivLabel.Text = 'Interval:'; $ivLabel.Foreground = 'White'; $ivLabel.VerticalAlignment = 'Center'
-    $ivLabel.Margin = '0,0,6,0'
-    [System.Windows.Controls.DockPanel]::SetDock($ivLabel, 'Right')
-    $ivUnit = New-UnitBox @('min', 'hours', 'days') 'min'
-    [System.Windows.Controls.DockPanel]::SetDock($ivUnit, 'Right')
-    $ivNum = New-NumberBox @('1', '5', '10', '15', '30', '45', '60') '30'
-    $ivNum.Margin = '0,0,4,0'
-    [System.Windows.Controls.DockPanel]::SetDock($ivNum, 'Right')
-    $optRow.Children.Add($include) | Out-Null
-    $optRow.Children.Add($ivUnit) | Out-Null   # docked right-most
-    $optRow.Children.Add($ivNum) | Out-Null
-    $optRow.Children.Add($ivLabel) | Out-Null
-    $panel.Children.Add($optRow) | Out-Null
+        # folder row
+        $folderRow = New-Object System.Windows.Controls.DockPanel
+        $folderRow.Margin = '0,0,0,6'; $folderRow.LastChildFill = $true
+        $browse = New-Object System.Windows.Controls.Button
+        $browse.Content = 'Browse...'; $browse.Width = 70; $browse.Margin = '6,0,0,0'
+        [System.Windows.Controls.DockPanel]::SetDock($browse, 'Right')
+        $folder = New-Object System.Windows.Controls.TextBox
+        $folder.VerticalContentAlignment = 'Center'
+        $folderRow.Children.Add($browse) | Out-Null
+        $folderRow.Children.Add($folder) | Out-Null
+        $panel.Children.Add($folderRow) | Out-Null
 
-    $border.Child = $panel
-    $cards.Children.Add($border) | Out-Null
+        # interval + include row
+        $optRow = New-Object System.Windows.Controls.DockPanel
+        $optRow.LastChildFill = $false
+        $include = New-Object System.Windows.Controls.CheckBox
+        $include.Content = 'Include'; $include.Foreground = 'White'; $include.IsChecked = $true
+        $include.VerticalAlignment = 'Center'
+        [System.Windows.Controls.DockPanel]::SetDock($include, 'Left')
+        $ivLabel = New-Object System.Windows.Controls.TextBlock
+        $ivLabel.Text = 'Interval:'; $ivLabel.Foreground = 'White'; $ivLabel.VerticalAlignment = 'Center'
+        $ivLabel.Margin = '0,0,6,0'
+        [System.Windows.Controls.DockPanel]::SetDock($ivLabel, 'Right')
+        $ivUnit = New-UnitBox @('min', 'hours', 'days') 'min'
+        [System.Windows.Controls.DockPanel]::SetDock($ivUnit, 'Right')
+        $ivNum = New-NumberBox @('1', '5', '10', '15', '30', '45', '60') '30'
+        $ivNum.Margin = '0,0,4,0'
+        [System.Windows.Controls.DockPanel]::SetDock($ivNum, 'Right')
+        $optRow.Children.Add($include) | Out-Null
+        $optRow.Children.Add($ivUnit) | Out-Null   # docked right-most
+        $optRow.Children.Add($ivNum) | Out-Null
+        $optRow.Children.Add($ivLabel) | Out-Null
+        $panel.Children.Add($optRow) | Out-Null
 
-    # Restore this monitor's saved folder/interval/include, if any.
-    $saved = $script:settings[$mon.MonitorId]
-    if ($saved) {
-        if ($saved.Folder)                   { $folder.Text = $saved.Folder }
-        $parsed = Split-Interval $saved.Interval
-        if ($parsed) { $ivNum.Text = $parsed.Num; $ivUnit.SelectedItem = $parsed.Unit }
-        if ($null -ne $saved.Include)        { $include.IsChecked = [bool] $saved.Include }
+        $border.Child = $panel
+        $cards.Children.Add($border) | Out-Null
+
+        # Restore this monitor's saved folder/interval/include, if any.
+        $saved = $script:settings[$mon.MonitorId]
+        if ($saved) {
+            if ($saved.Folder)                   { $folder.Text = $saved.Folder }
+            $parsed = Split-Interval $saved.Interval
+            if ($parsed) { $ivNum.Text = $parsed.Num; $ivUnit.SelectedItem = $parsed.Unit }
+            if ($null -ne $saved.Include)        { $include.IsChecked = [bool] $saved.Include }
+        }
+
+        $row = [pscustomobject]@{
+            Index = $mon.Index; MonitorId = $mon.MonitorId
+            Folder = $folder; IntervalNum = $ivNum; IntervalUnit = $ivUnit; Include = $include
+            Image = $img; Current = $current
+        }
+        $browse.Tag = $folder
+        $browse.Add_Click({
+            $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+            if ($this.Tag.Text.Trim()) { $dlg.SelectedPath = $this.Tag.Text.Trim() }
+            if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $this.Tag.Text = $dlg.SelectedPath; Save-UISettings }
+        })
+        # Persist edits as they happen so nothing is lost even without a clean close.
+        $folder.Add_LostFocus({ Save-UISettings })
+        $ivNum.Add_LostFocus({ Save-UISettings })
+        $ivNum.Add_SelectionChanged({ Save-UISettingsDeferred })
+        $ivUnit.Add_SelectionChanged({ Save-UISettingsDeferred })
+        $include.Add_Checked({ Save-UISettings })
+        $include.Add_Unchecked({ Save-UISettings })
+
+        Update-RowPreview $row
+        $script:rows += $row
     }
-
-    $row = [pscustomobject]@{
-        Index = $mon.Index; MonitorId = $mon.MonitorId
-        Folder = $folder; IntervalNum = $ivNum; IntervalUnit = $ivUnit; Include = $include
-        Image = $img; Current = $current
-    }
-    $browse.Tag = $folder
-    $browse.Add_Click({
-        $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
-        if ($this.Tag.Text.Trim()) { $dlg.SelectedPath = $this.Tag.Text.Trim() }
-        if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $this.Tag.Text = $dlg.SelectedPath; Save-UISettings }
-    })
-    # Persist edits as they happen so nothing is lost even without a clean close.
-    $folder.Add_LostFocus({ Save-UISettings })
-    $ivNum.Add_LostFocus({ Save-UISettings })
-    $ivNum.Add_SelectionChanged({ Save-UISettingsDeferred })
-    $ivUnit.Add_SelectionChanged({ Save-UISettingsDeferred })
-    $include.Add_Checked({ Save-UISettings })
-    $include.Add_Unchecked({ Save-UISettings })
-
-    Update-RowPreview $row
-    $script:rows += $row
 }
+
+Build-MonitorCards
 
 # --- Actions -----------------------------------------------------------------
 
 $btnRefresh.Add_Click({
-    foreach ($r in $script:rows) { Update-RowPreview $r }
-    Set-Status 'Previews refreshed.'
+    $wasRunning = $script:timer.IsEnabled
+    if ($wasRunning) { Stop-Rotation }
+
+    # Save whatever's currently in the cards before rebuilding them.
+    Save-UISettings
+    $script:settings = Get-UISettings
+
+    # Clean cache: force previews to bypass WPF's URI-keyed bitmap cache (see
+    # Set-Preview) and drop the persisted shuffle-bag state, so the next pick
+    # for every folder rescans from scratch instead of continuing a stale
+    # cycle (queued paths for images that were since added/removed).
+    Reset-WallpaperState
+
+    # Rescan for new/removed monitors and rebuild the cards (also resets each
+    # row's "folder images list" to a fresh Get-Monitors read).
+    Build-MonitorCards
+
+    Set-Status "Refreshed: $($script:rows.Count) monitor(s) found."
+    if ($wasRunning) { Start-Rotation | Out-Null }
 })
 
 $btnSet.Add_Click({
@@ -515,11 +546,16 @@ $script:timer.Interval = [TimeSpan]::FromSeconds(1)
 $script:timer.Add_Tick({
     if (-not $script:schedule) { return }
     $now = Get-Date
+    # -GroupContext carries every scheduled monitor's folder so a monitor sharing
+    # a folder with another monitor still splits that folder's images disjointly,
+    # even though each monitor fires on its own independent interval.
+    $fullMap = @{}
+    foreach ($k in $script:schedule.Keys) { $fullMap[$k] = $script:schedule[$k].Folder }
     foreach ($key in @($script:schedule.Keys)) {
         $item = $script:schedule[$key]
         if ($now -ge $item.NextFire) {
             try {
-                Update-WallpaperMap -Map @{ $key = $item.Folder }
+                Update-WallpaperMap -Map @{ $key = $item.Folder } -GroupContext $fullMap
                 $r = $script:rows | Where-Object { $_.Index -eq $key }
                 if ($r) { Update-RowPreview $r }
             } catch { Set-Status "Monitor ${key}: $($_.Exception.Message)" '#FFE05050' }

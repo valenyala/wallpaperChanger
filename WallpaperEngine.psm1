@@ -142,20 +142,110 @@ function Save-State {
     $State | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $script:StatePath
 }
 
+function Reset-WallpaperState {
+    <#
+        Clears persisted shuffle-bag state (the on-disk queue + last-shown image
+        per monitor+folder) so the next Get-NextWallpaper call for that key
+        rescans and reshuffles from scratch instead of continuing a stale cycle -
+        e.g. one that still queues paths for images since deleted, or hasn't
+        picked up ones since added. With no filter, clears every monitor's state;
+        -MonitorId restricts the reset to specific monitor ids.
+    #>
+    param([string[]] $MonitorId)
+
+    if (-not $MonitorId) {
+        Save-State -State ([pscustomobject]@{})
+        return
+    }
+    $state = Get-State
+    $kept = [pscustomobject]@{}
+    foreach ($prop in $state.PSObject.Properties) {
+        $ownerId = $prop.Name.Split('|')[0]
+        if ($MonitorId -notcontains $ownerId) {
+            $kept | Add-Member -NotePropertyName $prop.Name -NotePropertyValue $prop.Value
+        }
+    }
+    Save-State -State $kept
+}
+
+function Get-StableHash {
+    <#
+        A tiny FNV-1a string hash, used only to seed Get-GroupImages' shuffle.
+        [string]::GetHashCode() is randomized per process on modern .NET (a DoS
+        mitigation), so it can't be used to get separate scheduled-task processes
+        to agree on the same "random" split - this hash is deliberately stable.
+    #>
+    param([Parameter(Mandatory)][string] $Text)
+    # 0xFFFFFFFF is parsed as Int32 -1 by PowerShell's literal-type inference, so
+    # [uint32]0xFFFFFFFF throws an overflow - use [uint32]::MaxValue instead.
+    $hash = [uint32]2166136261
+    foreach ($ch in $Text.ToCharArray()) {
+        $hash = ($hash -bxor [uint32][int]$ch)
+        $hash = ($hash * [uint32]16777619) -band [uint32]::MaxValue
+    }
+    return $hash
+}
+
+function Get-GroupImages {
+    <#
+        When two or more monitors share the same folder, each independently
+        drawing from the full image set means they can show duplicates and the
+        rotation feels less varied than the folder actually offers. This splits
+        the full (never truncated) image list into as many slices as there are
+        monitors in the group and returns just this monitor's slice.
+
+        The split is seeded from the folder path (via Get-StableHash) rather than
+        process randomness, so every caller - including a separate scheduled-task
+        process per monitor - computes the identical partition without needing to
+        coordinate live. Falls back to the full image list if this monitor isn't
+        in the group or there aren't enough images to give everyone a slice.
+    #>
+    param(
+        [Parameter(Mandatory)][string[]] $Images,
+        [Parameter(Mandatory)][string] $FolderPath,
+        [Parameter(Mandatory)][string[]] $GroupMonitorIds,
+        [Parameter(Mandatory)][string] $MonitorId
+    )
+    $ids = @($GroupMonitorIds | Sort-Object -Unique)
+    if ($ids.Count -le 1 -or $Images.Count -lt $ids.Count) { return $Images }
+    $myIndex = [array]::IndexOf($ids, $MonitorId)
+    if ($myIndex -lt 0) { return $Images }
+
+    $seedText = (Resolve-Path -LiteralPath $FolderPath).Path.ToLowerInvariant()
+    # Get-StableHash's range exceeds Int32.MaxValue about half the time; fold it
+    # down before the [int] cast System.Random's constructor requires.
+    $seed = (Get-StableHash -Text $seedText) % [uint32]2147483647
+    $rng = [System.Random]::new([int]$seed)
+    $shuffled = [System.Collections.Generic.List[string]]::new([string[]]$Images)
+    for ($i = $shuffled.Count - 1; $i -gt 0; $i--) {
+        $j = $rng.Next($i + 1)
+        $tmp = $shuffled[$i]; $shuffled[$i] = $shuffled[$j]; $shuffled[$j] = $tmp
+    }
+
+    $groupSize = $ids.Count
+    $mine = for ($i = 0; $i -lt $shuffled.Count; $i++) {
+        if (($i % $groupSize) -eq $myIndex) { $shuffled[$i] }
+    }
+    return @($mine)
+}
+
 function Get-NextWallpaper {
     <#
-        Shuffle-bag selection: shuffles every image in the folder into a queue and
-        hands out one per call until the queue empties, so each image is shown once
-        per cycle. When the bag runs out it rescans the folder and reshuffles. The
-        cycle boundary avoids repeating the image shown last, so nothing appears
-        twice in a row. The remaining queue + last shown persist to disk per
-        monitor+folder, so the cycle survives across separate scheduled-task fires.
+        Shuffle-bag selection: shuffles every image in the folder (or, when -Images
+        is given, that pre-split slice of it) into a queue and hands out one per
+        call until the queue empties, so each image is shown once per cycle. When
+        the bag runs out it rescans/reshuffles. The cycle boundary avoids repeating
+        the image shown last, so nothing appears twice in a row. The remaining
+        queue + last shown persist to disk per monitor+folder, so the cycle
+        survives across separate scheduled-task fires.
     #>
     param(
         [Parameter(Mandatory)][string] $FolderPath,
-        [Parameter(Mandatory)][string] $MonitorId
+        [Parameter(Mandatory)][string] $MonitorId,
+        [string[]] $Images
     )
-    $images = @(Get-ImageFiles -FolderPath $FolderPath)
+    $images = if ($PSBoundParameters.ContainsKey('Images')) { @($Images) } else { @(Get-ImageFiles -FolderPath $FolderPath) }
+    if (-not $images) { throw "No images ($($script:ImageExtensions -join ', ')) in $FolderPath" }
     $key = '{0}|{1}' -f $MonitorId, (Resolve-Path -LiteralPath $FolderPath).Path
 
     $state = Get-State
@@ -221,14 +311,28 @@ function Get-Monitors {
 function Update-Wallpaper {
     <#
         Changes the wallpaper for the target monitor(s) to a freshly selected image.
+        When more than one targeted monitor is involved, they split the folder's
+        (full, unrestricted) image list instead of each drawing from the whole
+        pool - see Get-GroupImages. -GroupMonitors lets a caller that only updates
+        one monitor per invocation (e.g. a scheduled task, one process per fire)
+        still declare its siblings so the split stays correct; it defaults to
+        -Monitor itself, which covers the common single-call case.
     #>
     param(
         [Parameter(Mandatory)][string] $FolderPath,
-        [string] $Monitor = 'All'
+        [string] $Monitor = 'All',
+        [string[]] $GroupMonitors
     )
     Initialize-Interop
-    foreach ($id in (Get-MonitorId -Monitor $Monitor)) {
-        $image = Get-NextWallpaper -FolderPath $FolderPath -MonitorId $id
+    $ids = @(Get-MonitorId -Monitor $Monitor)
+    $selectors = if ($GroupMonitors) { @($GroupMonitors) } else { @($Monitor) }
+    $siblingIds = @($selectors | ForEach-Object { Get-MonitorId -Monitor $_ } | Select-Object -Unique)
+    $images = @(Get-ImageFiles -FolderPath $FolderPath)
+    foreach ($id in $ids) {
+        $pool = if ($siblingIds.Count -gt 1) {
+            Get-GroupImages -Images $images -FolderPath $FolderPath -GroupMonitorIds $siblingIds -MonitorId $id
+        } else { $images }
+        $image = Get-NextWallpaper -FolderPath $FolderPath -MonitorId $id -Images $pool
         [WallpaperEngine.Wallpaper]::Set($id, $image)
         Write-Verbose "Monitor $id -> $image"
     }
@@ -238,15 +342,43 @@ function Update-WallpaperMap {
     <#
         Sets a different folder per monitor. $Map keys are monitor selectors
         (a 0-based index or 'Primary'); values are folder paths. Each targeted
-        monitor gets a freshly selected image from its own folder.
+        monitor gets a freshly selected image from its own folder; monitors that
+        share a folder split its (full) image list instead of each drawing from
+        the whole pool - see Get-GroupImages.
+
+        -GroupContext is the full current monitor->folder assignment, used only to
+        detect sharing; it defaults to $Map. Pass it explicitly when a caller
+        updates one monitor at a time (e.g. independent per-monitor intervals in a
+        long-running loop) so folder-sharing is still detected across those calls.
     #>
-    param([Parameter(Mandatory)][hashtable] $Map)
+    param(
+        [Parameter(Mandatory)][hashtable] $Map,
+        [hashtable] $GroupContext = $Map
+    )
 
     Initialize-Interop
+    # Monitor id -> resolved folder, across every selector GroupContext knows
+    # about (not just the ones $Map is updating this call).
+    $groups = @{}
+    foreach ($key in $GroupContext.Keys) {
+        $folder = $GroupContext[$key]
+        try { $full = (Resolve-Path -LiteralPath $folder).Path } catch { $full = $folder }
+        foreach ($id in (Get-MonitorId -Monitor "$key")) {
+            if (-not $groups.ContainsKey($full)) { $groups[$full] = [System.Collections.Generic.List[string]]::new() }
+            if (-not $groups[$full].Contains($id)) { $groups[$full].Add($id) }
+        }
+    }
+
     foreach ($key in $Map.Keys) {
         $folder = $Map[$key]
+        try { $full = (Resolve-Path -LiteralPath $folder).Path } catch { $full = $folder }
+        $siblingIds = if ($groups.ContainsKey($full)) { @($groups[$full]) } else { @() }
+        $images = @(Get-ImageFiles -FolderPath $folder)
         foreach ($id in (Get-MonitorId -Monitor "$key")) {
-            $image = Get-NextWallpaper -FolderPath $folder -MonitorId $id
+            $pool = if ($siblingIds.Count -gt 1) {
+                Get-GroupImages -Images $images -FolderPath $folder -GroupMonitorIds $siblingIds -MonitorId $id
+            } else { $images }
+            $image = Get-NextWallpaper -FolderPath $folder -MonitorId $id -Images $pool
             [WallpaperEngine.Wallpaper]::Set($id, $image)
             Write-Verbose "Monitor $key ($id) -> $image"
         }
@@ -293,7 +425,8 @@ function New-WallpaperTaskAction {
         [Parameter(Mandatory)][string] $PsExe,
         [Parameter(Mandatory)][string] $Script,
         [Parameter(Mandatory)][string] $FolderPath,
-        [Parameter(Mandatory)][string] $Monitor
+        [Parameter(Mandatory)][string] $Monitor,
+        [string[]] $GroupMonitors
     )
     $vbs     = New-HiddenLauncher
     $wscript = Join-Path $env:WINDIR 'System32\wscript.exe'
@@ -306,8 +439,9 @@ function New-WallpaperTaskAction {
         '-FolderPath', $FolderPath,
         '-Monitor', $Monitor
     )
+    if ($GroupMonitors) { $inner += '-GroupMonitors'; $inner += ($GroupMonitors -join ',') }
     $argument = ('"{0}" ' -f $vbs) + (($inner | ForEach-Object { '"{0}"' -f $_ }) -join ' ')
     return New-ScheduledTaskAction -Execute $wscript -Argument $argument
 }
 
-Export-ModuleMember -Function ConvertTo-Interval, Update-Wallpaper, Update-WallpaperMap, Get-Monitors, New-WallpaperTaskAction
+Export-ModuleMember -Function ConvertTo-Interval, Update-Wallpaper, Update-WallpaperMap, Get-Monitors, New-WallpaperTaskAction, Reset-WallpaperState

@@ -88,9 +88,23 @@ $plan = foreach ($key in $Map.Keys) {
     [pscustomobject]@{ Key = $key; Folder = $folder; Span = $span; TaskName = "$TaskPrefix`_$key" }
 }
 
+# Each monitor gets its own independent scheduled task/process/interval, so a
+# monitor can't see at fire time which other monitors share its folder. Work
+# that out once, here, from the full -Map, and bake the sibling selector list
+# into each task's command line (-GroupMonitors) so Set-Wallpaper.ps1 can still
+# split the shared folder's images disjointly per monitor.
+$siblingsByFolder = @{}
+foreach ($group in ($plan | Group-Object { (Resolve-Path -LiteralPath $_.Folder).Path })) {
+    $siblingsByFolder[$group.Name] = @($group.Group.Key)
+}
+
 foreach ($p in $plan) {
+    $folderKey = (Resolve-Path -LiteralPath $p.Folder).Path
+    $siblings = $siblingsByFolder[$folderKey]
+    $groupMonitors = if ($siblings.Count -gt 1) { $siblings } else { $null }
+
     # Launch via the hidden VBScript wrapper so recurring fires never flash a window.
-    $action = New-WallpaperTaskAction -PsExe $psExe -Script $setScript -FolderPath $p.Folder -Monitor "$($p.Key)"
+    $action = New-WallpaperTaskAction -PsExe $psExe -Script $setScript -FolderPath $p.Folder -Monitor "$($p.Key)" -GroupMonitors $groupMonitors
     # No -RepetitionDuration: it repeats indefinitely. ([TimeSpan]::MaxValue is
     # rejected by Task Scheduler as an out-of-range XML duration.)
     $trigger = New-ScheduledTaskTrigger -Once -At (Get-Date) -RepetitionInterval $p.Span

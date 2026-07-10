@@ -202,14 +202,23 @@ namespace WallpaperSaver
     // image across the reshuffle boundary.
     class ShuffleBag
     {
-        static readonly string[] Exts = { ".jpg", ".jpeg", ".png", ".bmp" };
+        public static readonly string[] Exts = { ".jpg", ".jpeg", ".png", ".bmp" };
         static readonly Random Rng = new Random();   // shared: per-instance seeds collide
         readonly string folder;
+        // Non-null only when this screen shares its folder with another screen:
+        // a fixed slice of the folder's images (computed once in RunSaver, split
+        // across the sharing screens) that this bag reshuffles from instead of
+        // rescanning the whole folder - see RunSaver's per-folder grouping.
+        readonly List<string> fixedPool;
         readonly List<string> queue = new List<string>();
         string last;
 
         public string Folder { get { return folder; } }
-        public ShuffleBag(string folder) { this.folder = folder; }
+        public ShuffleBag(string folder, List<string> fixedPool)
+        {
+            this.folder = folder;
+            this.fixedPool = fixedPool;
+        }
 
         public string Next()
         {
@@ -223,27 +232,40 @@ namespace WallpaperSaver
 
         void Refill()
         {
-            List<string> files = new List<string>();
-            try
+            List<string> files;
+            if (fixedPool != null)
             {
-                foreach (string f in Directory.GetFiles(folder))
+                files = new List<string>(fixedPool);
+            }
+            else
+            {
+                files = new List<string>();
+                try
                 {
-                    string ext = Path.GetExtension(f).ToLowerInvariant();
-                    if (Array.IndexOf(Exts, ext) >= 0) files.Add(f);
+                    foreach (string f in Directory.GetFiles(folder))
+                    {
+                        string ext = Path.GetExtension(f).ToLowerInvariant();
+                        if (Array.IndexOf(Exts, ext) >= 0) files.Add(f);
+                    }
                 }
+                catch { return; }
             }
-            catch { return; }
-            for (int i = files.Count - 1; i > 0; i--)
-            {
-                int j = Rng.Next(i + 1);
-                string t = files[i]; files[i] = files[j]; files[j] = t;
-            }
+            Shuffle(files);
             if (files.Count > 1 && files[0] == last)
             {
                 int j = Rng.Next(1, files.Count);
                 string t = files[0]; files[0] = files[j]; files[j] = t;
             }
             queue.AddRange(files);
+        }
+
+        public static void Shuffle(List<string> files)
+        {
+            for (int i = files.Count - 1; i > 0; i--)
+            {
+                int j = Rng.Next(i + 1);
+                string t = files[i]; files[i] = files[j]; files[j] = t;
+            }
         }
     }
 
@@ -267,7 +289,7 @@ namespace WallpaperSaver
         Timer fadeTimer;
         string message;
 
-        public SaverForm(int screenIndex, Rectangle bounds, string folder, int intervalSeconds, bool interactive)
+        public SaverForm(int screenIndex, Rectangle bounds, string folder, List<string> fixedPool, int intervalSeconds, bool interactive)
         {
             this.screenIndex = screenIndex;
             this.interactive = interactive;
@@ -286,7 +308,7 @@ namespace WallpaperSaver
             }
             else
             {
-                bag = new ShuffleBag(folder);
+                bag = new ShuffleBag(folder, fixedPool);
                 LoadInitial();
                 Timer timer = new Timer();
                 timer.Interval = Math.Max(1, intervalSeconds) * 1000;
@@ -411,7 +433,11 @@ namespace WallpaperSaver
             if (fadeTimer == null)
             {
                 fadeTimer = new Timer();
-                fadeTimer.Interval = 16;   // ~60fps (1000/60 = 16.67ms; WinForms Timer is int-only)
+                // 120fps target (1000/120 = 8.33ms). Windows clamps WM_TIMER to a
+                // 10ms floor (USER_TIMER_MINIMUM) regardless of what's requested
+                // below that, so this actually ticks at ~100fps, same as asking
+                // for 10 - it's the practical ceiling for a message-loop Timer.
+                fadeTimer.Interval = 8;
                 fadeTimer.Tick += delegate { TickFade(); };
             }
             fadeTimer.Start();
@@ -634,18 +660,61 @@ namespace WallpaperSaver
             if (!windowed) Cursor.Hide();
 
             Screen[] screens = Screen.AllScreens;
-            int i = 0;
+            string[] folders = new string[screens.Length];
+            for (int i = 0; i < screens.Length; i++)
+                folders[i] = overrideFolder != null ? overrideFolder : cfg.FolderFor(screens[i].Bounds, monitors);
+
+            // All screens run in this one process, so screens sharing a folder can
+            // split its (full, unrestricted) image list between them up front,
+            // instead of each independently shuffling the whole folder - see
+            // ShuffleBag's fixedPool. Screens with a folder nobody else uses keep
+            // scanning the directory fresh on every reshuffle (fixedPool == null).
+            Dictionary<string, List<int>> byFolder = new Dictionary<string, List<int>>(StringComparer.OrdinalIgnoreCase);
+            for (int i = 0; i < screens.Length; i++)
+            {
+                if (folders[i] == null) continue;
+                string full;
+                try { full = Path.GetFullPath(folders[i]); } catch { full = folders[i]; }
+                List<int> idxs;
+                if (!byFolder.TryGetValue(full, out idxs)) { idxs = new List<int>(); byFolder[full] = idxs; }
+                idxs.Add(i);
+            }
+
+            List<string>[] pools = new List<string>[screens.Length];
+            foreach (KeyValuePair<string, List<int>> kv in byFolder)
+            {
+                List<int> idxs = kv.Value;
+                if (idxs.Count < 2) continue;   // not shared: ShuffleBag rescans the folder itself
+
+                List<string> files = new List<string>();
+                try
+                {
+                    foreach (string f in Directory.GetFiles(kv.Key))
+                    {
+                        string ext = Path.GetExtension(f).ToLowerInvariant();
+                        if (Array.IndexOf(ShuffleBag.Exts, ext) >= 0) files.Add(f);
+                    }
+                }
+                catch { }
+                if (files.Count < idxs.Count) continue;   // not enough images to give everyone a slice
+
+                ShuffleBag.Shuffle(files);
+                for (int i = 0; i < idxs.Count; i++) pools[idxs[i]] = new List<string>();
+                for (int i = 0; i < files.Count; i++) pools[idxs[i % idxs.Count]].Add(files[i]);
+            }
+
+            int j = 0;
             foreach (Screen s in screens)
             {
-                string folder = overrideFolder != null ? overrideFolder : cfg.FolderFor(s.Bounds, monitors);
+                string folder = folders[j];
                 Rectangle bounds = windowed
-                    ? new Rectangle(60 + i * 80, 60 + i * 80, 480, 270)
+                    ? new Rectangle(60 + j * 80, 60 + j * 80, 480, 270)
                     : s.Bounds;
-                int idx = i;
-                SaverForm f = new SaverForm(i, bounds, folder, interval, !windowed);
+                int idx = j;
+                SaverForm f = new SaverForm(j, bounds, folder, pools[j], interval, !windowed);
                 f.FormClosed += delegate { DebugLog("form closed: screen " + idx); Application.Exit(); };
                 f.Show();
-                i++;
+                j++;
             }
 
             if (windowed)

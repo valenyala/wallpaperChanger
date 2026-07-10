@@ -76,7 +76,10 @@ while ($true) {
         $item = $schedule[$key]
         if ($now -ge $item.NextFire) {
             try {
-                Update-WallpaperMap -Map @{ $key = $item.Folder } -Verbose:$VerbosePreference
+                # -GroupContext carries the full -Map so a monitor sharing a folder
+                # with another monitor still splits that folder's images disjointly,
+                # even though each monitor fires on its own independent interval.
+                Update-WallpaperMap -Map @{ $key = $item.Folder } -GroupContext $Map -Verbose:$VerbosePreference
             } catch {
                 Write-Warning "Monitor ${key}: $($_.Exception.Message)"
             }
