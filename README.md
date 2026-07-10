@@ -153,6 +153,7 @@ monitor, and each monitor uses the folder you saved for it in the Wallpaper UI
 - `-RequirePassword` — show the logon screen on resume.
 - Shuffle-bag order, same as the wallpaper engine: everything shows once before
   anything repeats, never the same image twice in a row.
+- Images crossfade smoothly into each other instead of cutting instantly.
 - It's a normal Windows screensaver: you can also pick "WallpaperSaver" in
   Settings > Personalization > Lock screen > Screen saver.
 

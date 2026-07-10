@@ -48,6 +48,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Web.Script.Serialization;
@@ -255,10 +256,15 @@ namespace WallpaperSaver
         static Point startCursor;
         static bool cursorCaptured;
 
+        const int FadeMs = 400;   // crossfade duration between images
+
         readonly int screenIndex;
         readonly bool interactive;   // false in /w debug mode: no input-exit
         ShuffleBag bag;
         Image current;
+        Image fadingOut;
+        System.Diagnostics.Stopwatch fadeWatch;
+        Timer fadeTimer;
         string message;
 
         public SaverForm(int screenIndex, Rectangle bounds, string folder, int intervalSeconds, bool interactive)
@@ -281,17 +287,19 @@ namespace WallpaperSaver
             else
             {
                 bag = new ShuffleBag(folder);
-                Advance();
+                LoadInitial();
                 Timer timer = new Timer();
                 timer.Interval = Math.Max(1, intervalSeconds) * 1000;
-                timer.Tick += delegate { Advance(); };
+                timer.Tick += delegate { Advance(0); };
                 timer.Start();
             }
         }
 
-        void Advance()
+        // The very first image, loaded synchronously before Show(): there's no
+        // fade to protect (StartFade no-ops when fadingOut is null) and the form
+        // has no window handle yet for BeginInvoke, so this can't be async.
+        void LoadInitial()
         {
-            // Skip files GDI+ can't decode instead of dying on one bad image.
             for (int attempt = 0; attempt < 5; attempt++)
             {
                 string path = bag.Next();
@@ -302,31 +310,158 @@ namespace WallpaperSaver
                 }
                 try
                 {
-                    // Load via MemoryStream so the file on disk is never locked.
-                    Image img = Image.FromStream(new MemoryStream(File.ReadAllBytes(path)));
-                    if (current != null) current.Dispose();
-                    current = img;
+                    using (Image raw = Image.FromStream(new MemoryStream(File.ReadAllBytes(path))))
+                    {
+                        current = RenderCover(raw, ClientSize);
+                    }
                     message = null;
                     Program.DebugLog("screen " + screenIndex + " -> " + path);
                     break;
                 }
                 catch { }
             }
+        }
+
+        // Decoding a 4K wallpaper (File.ReadAllBytes + Image.FromStream) and then
+        // resampling it with HighQualityBicubic can together take hundreds of ms;
+        // doing that on the UI thread stalls WM_PAINT/WM_TIMER for every monitor's
+        // form (one shared message loop), so the crossfade timer never gets to
+        // paint its in-between frames and the swap looks instant. Do both the
+        // decode AND the one-time cover-fill resize on a threadpool thread, and
+        // marshal back only an already-sized bitmap that OnPaint can blit as-is -
+        // repeating a full HQ resize on every fade frame was the other half
+        // of the stutter.
+        void Advance(int attempt)
+        {
+            if (attempt >= 5) return;
+            string path = bag.Next();
+            if (path == null)
+            {
+                message = "No images (.jpg .jpeg .png .bmp) in\r\n" + bag.Folder;
+                Invalidate();
+                return;
+            }
+            Size targetSize = ClientSize;
+            System.Threading.ThreadPool.QueueUserWorkItem(delegate
+            {
+                Bitmap scaled = null;
+                try
+                {
+                    // Load via MemoryStream so the file on disk is never locked.
+                    using (Image raw = Image.FromStream(new MemoryStream(File.ReadAllBytes(path))))
+                    {
+                        scaled = RenderCover(raw, targetSize);
+                    }
+                }
+                catch { }
+                try
+                {
+                    if (IsHandleCreated && !IsDisposed)
+                    {
+                        BeginInvoke(new MethodInvoker(delegate
+                        {
+                            if (scaled != null)
+                            {
+                                StartFade(scaled);
+                                message = null;
+                                Program.DebugLog("screen " + screenIndex + " -> " + path);
+                                Invalidate();
+                            }
+                            else
+                            {
+                                Advance(attempt + 1);
+                            }
+                        }));
+                    }
+                }
+                catch { }
+            });
+        }
+
+        // Cover-fill: scale so the image fills the whole target with no gaps,
+        // keeping aspect ratio (no stretch), cropping whatever overflows past
+        // each edge. Math.Max (not Min) is what makes it "cover" instead of
+        // "fit" - GDI+ simply doesn't render the parts of the scaled image that
+        // fall outside the target-sized bitmap, so no explicit clip is needed.
+        static Bitmap RenderCover(Image src, Size target)
+        {
+            Bitmap bmp = new Bitmap(Math.Max(1, target.Width), Math.Max(1, target.Height));
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Color.Black);
+                float scale = Math.Max((float)target.Width / src.Width, (float)target.Height / src.Height);
+                int w = (int)(src.Width * scale), h = (int)(src.Height * scale);
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.DrawImage(src, (target.Width - w) / 2, (target.Height - h) / 2, w, h);
+            }
+            return bmp;
+        }
+
+        // Crossfades from whatever is showing now to `next` (already scaled to
+        // cover ClientSize) over FadeMs. The outgoing bitmap is kept alive (as
+        // fadingOut) until the fade timer finishes painting it at alpha 0.
+        void StartFade(Image next)
+        {
+            if (fadingOut != null) fadingOut.Dispose();
+            fadingOut = current;
+            current = next;
+            if (fadingOut == null) return;   // first image on this screen: show instantly
+
+            fadeWatch = System.Diagnostics.Stopwatch.StartNew();
+            if (fadeTimer == null)
+            {
+                fadeTimer = new Timer();
+                fadeTimer.Interval = 16;   // ~60fps (1000/60 = 16.67ms; WinForms Timer is int-only)
+                fadeTimer.Tick += delegate { TickFade(); };
+            }
+            fadeTimer.Start();
+        }
+
+        void TickFade()
+        {
+            if (fadeWatch.ElapsedMilliseconds >= FadeMs)
+            {
+                fadeTimer.Stop();
+                if (fadingOut != null) { fadingOut.Dispose(); fadingOut = null; }
+            }
             Invalidate();
+        }
+
+        // img is already pre-rendered at ClientSize (cover-filled, no black
+        // bars) - just an alpha blit, no per-frame resampling.
+        void DrawCovered(Graphics g, Image img, float opacity)
+        {
+            if (opacity >= 0.999f)
+            {
+                g.DrawImage(img, 0, 0);
+                return;
+            }
+            if (opacity <= 0f) return;
+            ColorMatrix cm = new ColorMatrix();
+            cm.Matrix33 = opacity;
+            using (ImageAttributes ia = new ImageAttributes())
+            {
+                ia.SetColorMatrix(cm, ColorMatrixFlag.Default, ColorAdjustType.Bitmap);
+                g.DrawImage(img, new Rectangle(0, 0, img.Width, img.Height), 0, 0, img.Width, img.Height,
+                    GraphicsUnit.Pixel, ia);
+            }
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
             g.Clear(Color.Black);
+            float alpha = 1f;
+            if (fadingOut != null && fadeWatch != null)
+            {
+                alpha = (float)fadeWatch.ElapsedMilliseconds / FadeMs;
+                if (alpha > 1f) alpha = 1f;
+                if (alpha < 0f) alpha = 0f;
+                DrawCovered(g, fadingOut, 1f - alpha);
+            }
             if (current != null)
             {
-                // Letterbox: scale to fit, keep aspect ratio, center.
-                float scale = Math.Min((float)ClientSize.Width / current.Width,
-                                       (float)ClientSize.Height / current.Height);
-                int w = (int)(current.Width * scale), h = (int)(current.Height * scale);
-                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-                g.DrawImage(current, (ClientSize.Width - w) / 2, (ClientSize.Height - h) / 2, w, h);
+                DrawCovered(g, current, alpha);
             }
             else if (message != null)
             {
