@@ -1,0 +1,64 @@
+# GUI
+
+A graphical front-end (WPF) covering everything the command line can do —
+[wallpaper](../Wallpaper/README.md) rotation, the [lock screen](../LockScreen/README.md),
+and the [screensaver](../Screensaver/README.md) — in one window.
+
+[← Main README](../README.md)
+
+**Double-click `WallpaperUI.exe`** in File Explorer to open the UI — no
+console window, nothing to type. (Or run `.\WallpaperUI.ps1` from a shell.)
+
+Opens a window with one card per monitor — a live wallpaper preview, a **Browse**
+folder picker, and an interval you set entirely with the mouse (a number dropdown
+plus a min/hours/days dropdown; the number can also be typed). From there:
+
+- **Set Now** — set every included screen once.
+- **Start / Stop Loop** — rotate live in the window, each screen on its own interval.
+- **Register Tasks / Unregister** — create or remove persistent background tasks.
+- **Refresh** — reload the previews.
+- **Screensaver row** — enable/disable the multi-monitor screensaver (same
+  per-screen folders as the cards), set its idle timeout and per-image seconds,
+  or **Try Now** to launch it instantly.
+- **Lock Screen row** — one shared folder (no per-monitor concept), **Set Now**
+  to change it once, or **On Unlock** to advance it every time you unlock
+  (prompts for admin rights) / **Disable** to remove that task.
+
+Each monitor's folder, interval, and *Include* choice are remembered between
+sessions. Everything the GUI does is also available on the command line — see
+the folder READMEs linked above.
+
+## Runs in the system tray
+
+The window **minimizes (and closes) to the system tray** and keeps rotating in the
+background — the loop doesn't stop just because the window is out of sight.
+Right-click the tray icon to **Open**, **Start / Stop Loop**, or **Exit** (Exit is
+the only thing that actually quits), or double-click it to open the window.
+
+## Start it with Windows (optional)
+
+Launch straight into the tray and auto-start rotation (for every screen with a
+saved folder and *Include* checked):
+
+```powershell
+.\WallpaperUI.exe -Minimized      # or:  .\WallpaperUI.ps1 -Minimized
+```
+
+To run it at login, press <kbd>Win</kbd>+<kbd>R</kbd>, type `shell:startup`, and drop
+a shortcut to `WallpaperUI.exe` there with `-Minimized` added to the target.
+
+`WallpaperUI.exe` is a tiny launcher that just runs `WallpaperUI.ps1` from the same
+folder — keep them together. Rebuild it with `.\Build-WallpaperUI.ps1` only if you
+change the launcher itself; editing the UI script needs no rebuild.
+
+## Scripts
+
+| File | Purpose |
+| ---- | ------- |
+| `WallpaperUI.ps1` | Graphical front-end (WPF) for everything above |
+| `WallpaperUI.exe` | Double-clickable, no-console launcher for `WallpaperUI.ps1` |
+| `Build-WallpaperUI.ps1` | Rebuild `WallpaperUI.exe` (only if the launcher changes) |
+| `UI.Common.psm1` | UI helpers shared by every row: time pickers, image preview, settings I/O |
+| `UI.Wallpaper.psm1` | UI logic for the monitor-cards grid |
+| `UI.LockScreen.psm1` | UI logic for the Lock Screen row |
+| `UI.Screensaver.psm1` | UI logic for the Screensaver row |
