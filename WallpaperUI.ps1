@@ -29,6 +29,11 @@ Screensaver row: enable/disable WallpaperSaver.scr (slideshow on every monitor,
 same per-screen folders as the cards), set its idle timeout and per-image
 seconds, or launch it immediately with Try Now.
 
+Lock Screen row: set the lock screen image once (Set Now), or advance it
+automatically on every unlock (On Unlock / Disable - registering that task
+prompts for admin rights). One shared folder; the lock screen has no
+per-monitor concept.
+
 The window minimizes (and closes) to the system tray and keeps rotating in the
 background; right-click the tray icon to open it again or Exit.
 
@@ -60,7 +65,7 @@ if (-not ('WallpaperEngine.Wallpaper' -as [type])) {
 [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="Wallpaper Changer" Height="680" Width="920"
+        Title="Wallpaper Changer" Height="710" Width="920"
         WindowStartupLocation="CenterScreen" Background="#FF2B2B2B">
   <DockPanel Margin="12">
     <TextBlock DockPanel.Dock="Top" Text="Wallpaper Changer" FontSize="22" FontWeight="Bold"
@@ -82,6 +87,15 @@ if (-not ('WallpaperEngine.Wallpaper' -as [type])) {
       <Button x:Name="BtnSaverTest" Content="Try Now" Width="80" Height="26" Margin="0,0,8,0"/>
       <Button x:Name="BtnSaverDisable" Content="Disable" Width="80" Height="26"/>
       <TextBlock x:Name="SaverState" Foreground="#FFB0B0B0" VerticalAlignment="Center" Margin="12,0,0,0"/>
+    </StackPanel>
+    <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,8,0,0">
+      <TextBlock Text="Lock Screen:" Foreground="White" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,10,0"/>
+      <TextBox x:Name="LockScreenFolder" Width="220" VerticalContentAlignment="Center" Margin="0,0,6,0"/>
+      <Button x:Name="BtnLockScreenBrowse" Content="Browse..." Width="70" Height="26" Margin="0,0,10,0"/>
+      <Button x:Name="BtnLockScreenSet" Content="Set Now" Width="80" Height="26" Margin="0,0,8,0"/>
+      <Button x:Name="BtnLockScreenEnable" Content="On Unlock" Width="90" Height="26" Margin="0,0,8,0"/>
+      <Button x:Name="BtnLockScreenDisable" Content="Disable" Width="80" Height="26"/>
+      <TextBlock x:Name="LockScreenState" Foreground="#FFB0B0B0" VerticalAlignment="Center" Margin="12,0,0,0"/>
     </StackPanel>
     <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,10,0,0">
       <Button x:Name="BtnSet" Content="Set Now" Width="90" Height="30" Margin="0,0,8,0"/>
@@ -119,6 +133,12 @@ $btnSaverEnable  = $window.FindName('BtnSaverEnable')
 $btnSaverTest    = $window.FindName('BtnSaverTest')
 $btnSaverDisable = $window.FindName('BtnSaverDisable')
 $saverState      = $window.FindName('SaverState')
+$lockScreenFolder      = $window.FindName('LockScreenFolder')
+$btnLockScreenBrowse   = $window.FindName('BtnLockScreenBrowse')
+$btnLockScreenSet      = $window.FindName('BtnLockScreenSet')
+$btnLockScreenEnable   = $window.FindName('BtnLockScreenEnable')
+$btnLockScreenDisable  = $window.FindName('BtnLockScreenDisable')
+$lockScreenState       = $window.FindName('LockScreenState')
 
 $script:rows = @()
 $script:schedule = $null
@@ -241,6 +261,9 @@ function Save-UISettings {
             Include  = [bool] $r.Include.IsChecked
         }
     }
+    # 'LockScreen' is a plain string key alongside the MonitorId (device-path)
+    # keys above - device paths always start with \\?\DISPLAY, so it can't collide.
+    $out['LockScreen'] = [pscustomobject]@{ Folder = $lockScreenFolder.Text.Trim() }
     try {
         if (-not (Test-Path -LiteralPath $script:SettingsDir)) {
             New-Item -ItemType Directory -Path $script:SettingsDir -Force | Out-Null
@@ -538,6 +561,83 @@ $btnSaverDisable.Add_Click({
 })
 
 Update-SaverState
+
+# --- Lock screen row -----------------------------------------------------------
+# Set Now / Enable(On Unlock) / Disable shell out to Set-LockScreen.ps1 /
+# Register-LockScreenTask.ps1, the same scripts available on the command line.
+# Unlike wallpaper/screensaver, the lock screen has no per-monitor concept -
+# just one folder - and registering the on-unlock task needs an elevated
+# session, so Enable/Disable launch it via Start-Process -Verb RunAs (a UAC
+# prompt) instead of running in-process like every other button here.
+
+try {
+    $lsSaved = $script:settings['LockScreen']
+    if ($lsSaved -and $lsSaved.Folder) { $lockScreenFolder.Text = $lsSaved.Folder }
+} catch { }
+
+function Invoke-ElevatedLockScreenTask([string[]] $ScriptArgs) {
+    # Register-LockScreenTask.ps1 exits non-zero on every failure path
+    # (including a declined UAC prompt raising an exception here before a
+    # process even starts), so the caller can tell success from failure
+    # without parsing output from a window it can't see.
+    $script = Join-Path $PSScriptRoot 'Register-LockScreenTask.ps1'
+    $psExe  = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "`"$script`"") + $ScriptArgs
+    $p = Start-Process -FilePath $psExe -Verb RunAs -Wait -PassThru -WindowStyle Hidden -ArgumentList $argList
+    return $p.ExitCode
+}
+
+function Update-LockScreenState {
+    $t = Get-ScheduledTask -TaskName 'WallpaperChangerLockScreen' -ErrorAction SilentlyContinue
+    if ($t) {
+        $lockScreenState.Text = 'On (advances every unlock)'
+        $lockScreenState.Foreground = '#FF7EC699'
+    } else {
+        $lockScreenState.Text = 'Off'
+        $lockScreenState.Foreground = '#FFB0B0B0'
+    }
+}
+
+$btnLockScreenBrowse.Add_Click({
+    $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+    if ($lockScreenFolder.Text.Trim()) { $dlg.SelectedPath = $lockScreenFolder.Text.Trim() }
+    if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $lockScreenFolder.Text = $dlg.SelectedPath; Save-UISettings }
+})
+$lockScreenFolder.Add_LostFocus({ Save-UISettings })
+
+$btnLockScreenSet.Add_Click({
+    $folder = $lockScreenFolder.Text.Trim()
+    if (-not $folder) { Set-Status 'Pick a lock screen folder first.' '#FFE0A030'; return }
+    try {
+        Save-UISettings
+        & (Join-Path $PSScriptRoot 'Set-LockScreen.ps1') -FolderPath $folder | Out-Null
+        Set-Status 'Lock screen image set.'
+    } catch { Set-Status "Error: $($_.Exception.Message)" '#FFE05050' }
+})
+
+$btnLockScreenEnable.Add_Click({
+    $folder = $lockScreenFolder.Text.Trim()
+    if (-not $folder) { Set-Status 'Pick a lock screen folder first.' '#FFE0A030'; return }
+    try {
+        Save-UISettings
+        Set-Status 'Requesting admin rights to register the on-unlock task...'
+        $code = Invoke-ElevatedLockScreenTask -ScriptArgs @('-FolderPath', "`"$folder`"")
+        if ($code -eq 0) { Set-Status 'Lock screen will advance on every unlock.' }
+        else { Set-Status 'Lock screen task registration failed (see the UAC prompt / re-check folder).' '#FFE05050' }
+    } catch { Set-Status "Error: $($_.Exception.Message)" '#FFE05050' }
+    Update-LockScreenState
+})
+
+$btnLockScreenDisable.Add_Click({
+    try {
+        $code = Invoke-ElevatedLockScreenTask -ScriptArgs @('-Unregister')
+        if ($code -eq 0) { Set-Status 'Removed the on-unlock lock screen task.' }
+        else { Set-Status 'Failed to remove the on-unlock task.' '#FFE05050' }
+    } catch { Set-Status "Error: $($_.Exception.Message)" '#FFE05050' }
+    Update-LockScreenState
+})
+
+Update-LockScreenState
 
 # --- Loop timer (keeps the UI responsive) ------------------------------------
 

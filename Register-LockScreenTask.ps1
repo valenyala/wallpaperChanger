@@ -63,10 +63,14 @@ Import-Module (Join-Path $PSScriptRoot 'WallpaperEngine.psm1') -Force
 # rejects a SessionStateChange trigger from a non-elevated caller outright
 # (bare "Access is denied", no partial task left behind) - check up front so
 # the error is actionable instead of a raw HRESULT.
+# This is invoked both interactively and (from the UI) as a fire-and-forget
+# elevated child process whose only feedback channel is its exit code - so
+# every failure path here must `exit 1`, not just `return`, or a caller
+# reading the process exit code would see a false success.
 $isElevated = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isElevated) {
     Write-Error 'Registering (or unregistering) an on-unlock lock-screen task requires an elevated (Administrator) PowerShell session. Re-run this script as Administrator.'
-    return
+    exit 1
 }
 
 if ($Unregister) {
@@ -77,7 +81,7 @@ if ($Unregister) {
 
 if (-not $FolderPath) {
     Write-Error 'FolderPath is required (or use -Unregister). Run with -Help for usage.'
-    return
+    exit 1
 }
 if (-not (Test-Path -LiteralPath $FolderPath -PathType Container)) { throw "Folder not found: $FolderPath" }
 

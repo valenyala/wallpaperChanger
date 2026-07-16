@@ -41,6 +41,9 @@ plus a min/hours/days dropdown; the number can also be typed). From there:
 - **Screensaver row** — enable/disable the multi-monitor screensaver (same
   per-screen folders as the cards), set its idle timeout and per-image seconds,
   or **Try Now** to launch it instantly.
+- **Lock Screen row** — one shared folder (no per-monitor concept), **Set Now**
+  to change it once, or **On Unlock** to advance it every time you unlock
+  (prompts for admin rights) / **Disable** to remove that task.
 
 Each monitor's folder, interval, and *Include* choice are remembered between
 sessions. Everything the GUI does is also available on the command line, below.
@@ -178,7 +181,9 @@ wallpaper engine (its own independent cycle).
 
 `Register-LockScreenTask.ps1` needs an **elevated (Administrator)** session —
 Task Scheduler rejects its on-unlock trigger from a non-elevated caller,
-unlike the interval-based wallpaper tasks. Not yet wired into the GUI.
+unlike the interval-based wallpaper tasks. In the GUI, the **Lock Screen row**
+(folder + Set Now / On Unlock / Disable) does the same thing — enabling or
+disabling the on-unlock task prompts for admin rights (UAC).
 
 ## Scripts
 
