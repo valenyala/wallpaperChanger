@@ -157,6 +157,29 @@ monitor, and each monitor uses the folder you saved for it in the Wallpaper UI
 - It's a normal Windows screensaver: you can also pick "WallpaperSaver" in
   Settings > Personalization > Lock screen > Screen saver.
 
+## Lock screen
+
+Windows exposes no per-monitor or slideshow API for the lock screen (unlike
+desktop wallpaper) — only ever one static image. `Set-LockScreen.ps1` sets it,
+picking the next image from a folder via the same shuffle-bag rotation as the
+wallpaper engine (its own independent cycle).
+
+```powershell
+# Set it once, picking the next image from the folder
+.\Set-LockScreen.ps1 -FolderPath 'C:\Pictures\Walls'
+
+# Or set one specific image directly
+.\Set-LockScreen.ps1 -ImagePath 'C:\Pictures\Walls\one.jpg'
+
+# Advance to the next image on every unlock (persistent, survives reboots)
+.\Register-LockScreenTask.ps1 -FolderPath 'C:\Pictures\Walls'
+.\Register-LockScreenTask.ps1 -Unregister
+```
+
+`Register-LockScreenTask.ps1` needs an **elevated (Administrator)** session —
+Task Scheduler rejects its on-unlock trigger from a non-elevated caller,
+unlike the interval-based wallpaper tasks. Not yet wired into the GUI.
+
 ## Scripts
 
 | Script | Purpose |
@@ -171,6 +194,8 @@ monitor, and each monitor uses the folder you saved for it in the Wallpaper UI
 | `WallpaperUI.ps1` | Graphical front-end (WPF) for everything above |
 | `WallpaperUI.exe` | Double-clickable, no-console launcher for `WallpaperUI.ps1` |
 | `Build-WallpaperUI.ps1` | Rebuild `WallpaperUI.exe` (only if the launcher changes) |
+| `Set-LockScreen.ps1` | Change the lock screen image once |
+| `Register-LockScreenTask.ps1` | Register/remove a background task that advances it on every unlock |
 | `WallpaperSaver.scr` | Screensaver: fullscreen slideshow on every monitor |
 | `Set-Screensaver.ps1` | Register/remove `WallpaperSaver.scr` as the Windows screensaver |
 | `Build-WallpaperSaver.ps1` | Rebuild `WallpaperSaver.scr` from its C# source |
