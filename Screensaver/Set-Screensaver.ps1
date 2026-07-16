@@ -71,7 +71,7 @@ if ($Unregister) {
     return
 }
 
-Import-Module (Join-Path $PSScriptRoot 'WallpaperEngine.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot '..\Core.psm1') -Force
 
 $scr = Join-Path $PSScriptRoot 'WallpaperSaver.scr'
 if (-not (Test-Path -LiteralPath $scr)) {

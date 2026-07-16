@@ -50,7 +50,8 @@ if (-not $Interval -and (-not $IntervalMap -or $IntervalMap.Count -eq 0)) {
     return
 }
 
-Import-Module (Join-Path $PSScriptRoot 'WallpaperEngine.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot '..\Core.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'Wallpaper.psm1') -Force
 
 # Resolve a per-monitor schedule: each key gets its interval (IntervalMap wins,
 # else the shared -Interval) and an independent next-fire time.

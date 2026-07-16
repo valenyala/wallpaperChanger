@@ -42,6 +42,6 @@ EXAMPLES
 if ($Help -or ($Rest -contains '--help') -or ($FolderPath -in '--help', '-h', '-?', '/?', 'help')) { Show-Usage; return }
 if (-not $FolderPath) { Write-Error 'FolderPath is required. Run with -Help for usage.'; return }
 
-Import-Module (Join-Path $PSScriptRoot 'WallpaperEngine.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'Wallpaper.psm1') -Force
 $groupArgs = if ($GroupMonitors) { @{ GroupMonitors = @($GroupMonitors -split ',') } } else { @{} }
 Update-Wallpaper -FolderPath $FolderPath -Monitor $Monitor -Verbose:$VerbosePreference @groupArgs

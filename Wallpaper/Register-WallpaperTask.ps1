@@ -48,7 +48,8 @@ EXAMPLES
 
 if ($Help -or ($Rest -contains '--help') -or ($FolderPath -in '--help', '-h', '-?', '/?', 'help')) { Show-Usage; return }
 
-Import-Module (Join-Path $PSScriptRoot 'WallpaperEngine.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot '..\Core.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'Wallpaper.psm1') -Force
 
 if ($Unregister) {
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false

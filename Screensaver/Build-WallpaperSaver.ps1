@@ -39,7 +39,7 @@ USAGE
     return
 }
 
-# The screensaver. Same IDesktopWallpaper interop as WallpaperEngine.psm1 (exact
+# The screensaver. Same IDesktopWallpaper interop as Wallpaper.psm1 (exact
 # vtable order; see the module) - used here only to map each WinForms Screen back
 # to its monitor device path, so ui-settings.json folders apply per monitor.
 # Compiled by PS 5.1's CodeDom, so the source must stay C# 5 (no $"", no ?.).

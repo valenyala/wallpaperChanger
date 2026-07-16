@@ -57,7 +57,7 @@ EXAMPLES
 
 if ($Help -or ($Rest -contains '--help') -or ($FolderPath -in '--help', '-h', '-?', '/?', 'help')) { Show-Usage; return }
 
-Import-Module (Join-Path $PSScriptRoot 'WallpaperEngine.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'LockScreen.psm1') -Force
 
 # Unlike the interval trigger in Register-WallpaperTask.ps1, Task Scheduler
 # rejects a SessionStateChange trigger from a non-elevated caller outright

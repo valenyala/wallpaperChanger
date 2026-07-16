@@ -36,5 +36,5 @@ EXAMPLES
 if ($Help -or ($Rest -contains '--help') -or ($Rest -contains '-h') -or ($Rest -contains 'help')) { Show-Usage; return }
 if (-not $Map -or $Map.Count -eq 0) { Write-Error 'A non-empty -Map of monitor -> folder is required. Run with -Help for usage.'; return }
 
-Import-Module (Join-Path $PSScriptRoot 'WallpaperEngine.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'Wallpaper.psm1') -Force
 Update-WallpaperMap -Map $Map -Verbose:$VerbosePreference

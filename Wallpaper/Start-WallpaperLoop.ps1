@@ -40,7 +40,8 @@ EXAMPLES
 if ($Help -or ($Rest -contains '--help') -or ($FolderPath -in '--help', '-h', '-?', '/?', 'help')) { Show-Usage; return }
 if (-not $FolderPath -or -not $Interval) { Write-Error 'FolderPath and Interval are required. Run with -Help for usage.'; return }
 
-Import-Module (Join-Path $PSScriptRoot 'WallpaperEngine.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot '..\Core.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'Wallpaper.psm1') -Force
 
 $span = ConvertTo-Interval -Interval $Interval
 Write-Host "Changing wallpaper every $span (monitor: $Monitor). Press Ctrl+C to stop."

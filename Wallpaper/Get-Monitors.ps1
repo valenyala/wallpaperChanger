@@ -26,5 +26,5 @@ USAGE
 
 if ($Help -or ($Rest -contains '--help') -or ($Rest -contains '-h') -or ($Rest -contains 'help')) { Show-Usage; return }
 
-Import-Module (Join-Path $PSScriptRoot 'WallpaperEngine.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'Wallpaper.psm1') -Force
 Get-Monitors | Format-Table Index, Position, Resolution, Primary, Wallpaper -AutoSize -Wrap

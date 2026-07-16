@@ -25,10 +25,15 @@ shown once before any repeats).
 
 Every script supports `-Help` (also `-h` / `--help`) for inline usage.
 
+Scripts are grouped into folders by feature — `Wallpaper/`, `LockScreen/`,
+`Screensaver/`, `UI/` — with shared engine plumbing (`Core.psm1`) at the repo
+root. Run each command from inside its folder (`cd Wallpaper`, etc.), or
+prefix the path from the repo root as shown below.
+
 ## GUI
 
-**Double-click `WallpaperUI.exe`** in File Explorer to open the UI — no console
-window, nothing to type. (Or run `.\WallpaperUI.ps1` from a shell.)
+**Double-click `UI\WallpaperUI.exe`** in File Explorer to open the UI — no
+console window, nothing to type. (Or run `.\UI\WallpaperUI.ps1` from a shell.)
 
 Opens a window with one card per monitor — a live wallpaper preview, a **Browse**
 folder picker, and an interval you set entirely with the mouse (a number dropdown
@@ -61,17 +66,20 @@ Launch straight into the tray and auto-start rotation (for every screen with a
 saved folder and *Include* checked):
 
 ```powershell
-.\WallpaperUI.exe -Minimized      # or:  .\WallpaperUI.ps1 -Minimized
+.\UI\WallpaperUI.exe -Minimized      # or:  .\UI\WallpaperUI.ps1 -Minimized
 ```
 
 To run it at login, press <kbd>Win</kbd>+<kbd>R</kbd>, type `shell:startup`, and drop
 a shortcut to `WallpaperUI.exe` there with `-Minimized` added to the target.
 
 `WallpaperUI.exe` is a tiny launcher that just runs `WallpaperUI.ps1` from the same
-folder — keep them together. Rebuild it with `.\Build-WallpaperUI.ps1` only if you
+folder — keep them together. Rebuild it with `.\UI\Build-WallpaperUI.ps1` only if you
 change the launcher itself; editing the UI script needs no rebuild.
 
 ## Quick start
+
+All examples below assume you're in the `Wallpaper/` folder (`cd Wallpaper`);
+otherwise prefix each script with `Wallpaper\`.
 
 ```powershell
 # Change the wallpaper once, all monitors
@@ -111,7 +119,7 @@ for `-Monitor`.
 
 `-Monitor All` already covers "same folder on every screen." For a **different
 folder per screen**, use a `monitor -> folder` hashtable (`-Map`). Keys are a
-0-based index or `Primary`.
+0-based index or `Primary`. (Still from `Wallpaper/`.)
 
 ```powershell
 # One-shot
@@ -138,6 +146,8 @@ Windows' built-in Photos screensaver only plays on one display and leaves the
 rest black. `WallpaperSaver.scr` opens a fullscreen slideshow on **every**
 monitor, and each monitor uses the folder you saved for it in the Wallpaper UI
 (so your wallpaper folders and screensaver folders stay in sync automatically).
+
+From the `Screensaver/` folder:
 
 ```powershell
 # Build it and make it the active Windows screensaver
@@ -167,6 +177,8 @@ desktop wallpaper) — only ever one static image. `Set-LockScreen.ps1` sets it,
 picking the next image from a folder via the same shuffle-bag rotation as the
 wallpaper engine (its own independent cycle).
 
+From the `LockScreen/` folder:
+
 ```powershell
 # Set it once, picking the next image from the folder
 .\Set-LockScreen.ps1 -FolderPath 'C:\Pictures\Walls'
@@ -187,24 +199,33 @@ disabling the on-unlock task prompts for admin rights (UAC).
 
 ## Scripts
 
-| Script | Purpose |
-| ------ | ------- |
-| `Set-Wallpaper.ps1` | Change one screen (or all) once |
-| `Set-Wallpapers.ps1` | Change several screens once, a folder each (`-Map`) |
-| `Start-WallpaperLoop.ps1` | Foreground rotation loop for one folder |
-| `Start-WallpapersLoop.ps1` | Foreground multi-screen loop, per-screen intervals |
-| `Register-WallpaperTask.ps1` | Register/remove a single background scheduled task |
-| `Register-WallpapersTask.ps1` | Register/remove one background task per screen |
-| `Get-Monitors.ps1` | List monitors and their indexes |
-| `WallpaperUI.ps1` | Graphical front-end (WPF) for everything above |
-| `WallpaperUI.exe` | Double-clickable, no-console launcher for `WallpaperUI.ps1` |
-| `Build-WallpaperUI.ps1` | Rebuild `WallpaperUI.exe` (only if the launcher changes) |
-| `Set-LockScreen.ps1` | Change the lock screen image once |
-| `Register-LockScreenTask.ps1` | Register/remove a background task that advances it on every unlock |
-| `WallpaperSaver.scr` | Screensaver: fullscreen slideshow on every monitor |
-| `Set-Screensaver.ps1` | Register/remove `WallpaperSaver.scr` as the Windows screensaver |
-| `Build-WallpaperSaver.ps1` | Rebuild `WallpaperSaver.scr` from its C# source |
-| `WallpaperEngine.psm1` | Shared module (all the logic lives here) |
+Grouped by folder — each folder's scripts resolve their imports relative to
+themselves and to `Core.psm1` at the repo root, so keep the folder layout intact.
+
+| Folder | File | Purpose |
+| ------ | ---- | ------- |
+| *(root)* | `Core.psm1` | Shared engine plumbing: interval parsing, shuffle-bag rotation, state |
+| `Wallpaper/` | `Wallpaper.psm1` | Desktop wallpaper engine: COM interop, `Get-Monitors`, `Update-Wallpaper*` |
+| `Wallpaper/` | `Set-Wallpaper.ps1` | Change one screen (or all) once |
+| `Wallpaper/` | `Set-Wallpapers.ps1` | Change several screens once, a folder each (`-Map`) |
+| `Wallpaper/` | `Start-WallpaperLoop.ps1` | Foreground rotation loop for one folder |
+| `Wallpaper/` | `Start-WallpapersLoop.ps1` | Foreground multi-screen loop, per-screen intervals |
+| `Wallpaper/` | `Register-WallpaperTask.ps1` | Register/remove a single background scheduled task |
+| `Wallpaper/` | `Register-WallpapersTask.ps1` | Register/remove one background task per screen |
+| `Wallpaper/` | `Get-Monitors.ps1` | List monitors and their indexes |
+| `LockScreen/` | `LockScreen.psm1` | Lock screen engine: WinRT interop, `Set-LockScreenImage`, `Update-LockScreen` |
+| `LockScreen/` | `Set-LockScreen.ps1` | Change the lock screen image once |
+| `LockScreen/` | `Register-LockScreenTask.ps1` | Register/remove a background task that advances it on every unlock |
+| `Screensaver/` | `WallpaperSaver.scr` | Screensaver: fullscreen slideshow on every monitor |
+| `Screensaver/` | `Set-Screensaver.ps1` | Register/remove `WallpaperSaver.scr` as the Windows screensaver |
+| `Screensaver/` | `Build-WallpaperSaver.ps1` | Rebuild `WallpaperSaver.scr` from its C# source |
+| `UI/` | `WallpaperUI.ps1` | Graphical front-end (WPF) for everything above |
+| `UI/` | `WallpaperUI.exe` | Double-clickable, no-console launcher for `WallpaperUI.ps1` |
+| `UI/` | `Build-WallpaperUI.ps1` | Rebuild `WallpaperUI.exe` (only if the launcher changes) |
+| `UI/` | `UI.Common.psm1` | UI helpers shared by every row: time pickers, image preview, settings I/O |
+| `UI/` | `UI.Wallpaper.psm1` | UI logic for the monitor-cards grid |
+| `UI/` | `UI.LockScreen.psm1` | UI logic for the Lock Screen row |
+| `UI/` | `UI.Screensaver.psm1` | UI logic for the Screensaver row |
 
 ## Options
 
@@ -220,6 +241,6 @@ disabling the on-unlock task prompts for admin rights (UAC).
 ## Notes
 
 - Monitor indexes follow the `IDesktopWallpaper` device order, which may differ
-  from the display numbers in Windows Settings. Run `.\Get-Monitors.ps1` to map them.
+  from the display numbers in Windows Settings. Run `.\Wallpaper\Get-Monitors.ps1` to map them.
 - Rotation state (the remaining shuffle-bag queue per monitor+folder) is stored in
   `%LOCALAPPDATA%\wallpaperChanger\state.json`.

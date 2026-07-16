@@ -62,7 +62,7 @@ if ($PSVersionTable.PSEdition -eq 'Core') {
     return
 }
 
-Import-Module (Join-Path $PSScriptRoot 'WallpaperEngine.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'LockScreen.psm1') -Force
 if ($ImagePath) {
     Set-LockScreenImage -ImagePath $ImagePath
     Write-Verbose "LockScreen -> $ImagePath"
