@@ -2,31 +2,36 @@
 
 A graphical front-end (WPF) covering everything the command line can do —
 [wallpaper](../Wallpaper/README.md) rotation, the [lock screen](../LockScreen/README.md),
-and the [screensaver](../Screensaver/README.md) — in one window.
+the [screensaver](../Screensaver/README.md), and per-monitor
+[display](../Display/README.md) control — in one window, across four tabs.
 
 [← Main README](../README.md)
 
 **Double-click `WallpaperUI.exe`** in File Explorer to open the UI — no
 console window, nothing to type. (Or run `.\WallpaperUI.ps1` from a shell.)
 
-Opens a window with one card per monitor — a live wallpaper preview, a **Browse**
-folder picker, and an interval you set entirely with the mouse (a number dropdown
-plus a min/hours/days dropdown; the number can also be typed). From there:
-
-- **Set Now** — set every included screen once.
-- **Start / Stop Loop** — rotate live in the window, each screen on its own interval.
-- **Register Tasks / Unregister** — create or remove persistent background tasks.
-- **Refresh** — reload the previews.
-- **Screensaver row** — enable/disable the multi-monitor screensaver (same
-  per-screen folders as the cards), set its idle timeout and per-image seconds,
-  or **Try Now** to launch it instantly.
-- **Lock Screen row** — one shared folder (no per-monitor concept), **Set Now**
+- **Wallpaper tab** — one card per monitor with a live wallpaper preview, a
+  **Browse** folder picker, and an interval you set entirely with the mouse
+  (a number dropdown plus a min/hours/days dropdown; the number can also be
+  typed).
+  - **Set Now** — set every included screen once.
+  - **Start / Stop Loop** — rotate live in the window, each screen on its own interval.
+  - **Register Tasks / Unregister** — create or remove persistent background tasks.
+  - **Refresh** — reload the previews.
+- **Screensaver tab** — enable/disable the multi-monitor screensaver (same
+  per-screen folders as the Wallpaper tab's cards), set its idle timeout and
+  per-image seconds, or **Try Now** to launch it instantly.
+- **Lock Screen tab** — one shared folder (no per-monitor concept), **Set Now**
   to change it once, or **On Unlock** to advance it every time you unlock
   (prompts for admin rights) / **Disable** to remove that task.
+- **Display tab** — one card per known monitor (on or off), each with a
+  toggle button to detach or reattach it from the desktop entirely (the same
+  thing Settings → Display → disconnect does). **Refresh** picks up a
+  hot-plugged/unplugged monitor.
 
-Each monitor's folder, interval, and *Include* choice are remembered between
-sessions. Everything the GUI does is also available on the command line — see
-the folder READMEs linked above.
+Each monitor's folder, interval, and *Include* choice (Wallpaper tab) are
+remembered between sessions. Everything the GUI does is also available on
+the command line — see the folder READMEs linked above.
 
 ## Runs in the system tray
 
@@ -59,6 +64,7 @@ change the launcher itself; editing the UI script needs no rebuild.
 | `WallpaperUI.exe` | Double-clickable, no-console launcher for `WallpaperUI.ps1` |
 | `Build-WallpaperUI.ps1` | Rebuild `WallpaperUI.exe` (only if the launcher changes) |
 | `UI.Common.psm1` | UI helpers shared by every row: time pickers, image preview, settings I/O |
-| `UI.Wallpaper.psm1` | UI logic for the monitor-cards grid |
-| `UI.LockScreen.psm1` | UI logic for the Lock Screen row |
-| `UI.Screensaver.psm1` | UI logic for the Screensaver row |
+| `UI.Wallpaper.psm1` | UI logic for the Wallpaper tab's monitor-cards grid |
+| `UI.LockScreen.psm1` | UI logic for the Lock Screen tab |
+| `UI.Screensaver.psm1` | UI logic for the Screensaver tab |
+| `UI.Display.psm1` | UI logic for the Display tab |
