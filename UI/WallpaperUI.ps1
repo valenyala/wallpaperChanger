@@ -87,6 +87,51 @@ if (-not ('WallpaperEngine.Wallpaper' -as [type])) {
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Wallpaper Changer" Height="710" Width="920"
         WindowStartupLocation="CenterScreen" Background="#FF2B2B2B">
+  <Window.Resources>
+    <!-- The default TabControl/TabItem theme is light (white content area,
+         system-themed headers) and doesn't pick up a plain Background
+         setter for most of its chrome, so both need a full template
+         override to actually match the rest of the window's dark palette. -->
+    <Style TargetType="TabItem">
+      <Setter Property="Foreground" Value="#FFB0B0B0"/>
+      <Setter Property="Padding" Value="14,8"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TabItem">
+            <Border x:Name="Bd" Background="#FF1E1E1E" CornerRadius="6,6,0,0" Margin="0,0,2,0">
+              <ContentPresenter ContentSource="Header" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="{TemplateBinding Padding}"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsSelected" Value="True">
+                <Setter TargetName="Bd" Property="Background" Value="#FF2B2B2B"/>
+                <Setter Property="Foreground" Value="White"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+    <Style TargetType="TabControl">
+      <Setter Property="Background" Value="#FF2B2B2B"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="TabControl">
+            <Grid>
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+              </Grid.RowDefinitions>
+              <TabPanel Grid.Row="0" IsItemsHost="True" Background="Transparent"/>
+              <Border Grid.Row="1" Background="#FF2B2B2B" CornerRadius="0,6,6,6">
+                <ContentPresenter ContentSource="SelectedContent"/>
+              </Border>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
   <DockPanel Margin="12">
     <TextBlock DockPanel.Dock="Top" Text="Wallpaper Changer" FontSize="22" FontWeight="Bold"
                Foreground="White" Margin="0,0,0,4"/>
