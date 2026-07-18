@@ -18,6 +18,13 @@ function Build-DisplayCards {
         status-label control - the caller passes e.g.
         { param($Text, $Color) Set-Status $Text $Color }.
 
+        CardsPanel/OnStatus are read back inside the toggle button's
+        Add_Click via $this.Tag, not by name - confirmed empirically, this
+        function's own parameters resolve to $null by the time an Add_Click
+        handler actually fires, even though they're in scope (and correct)
+        during the function's own synchronous execution. See CLAUDE.md's UI
+        section for the full gotcha.
+
         Returns the constructed row objects.
     #>
     param(
@@ -61,21 +68,30 @@ function Build-DisplayCards {
 
         $row = [pscustomobject]@{ Index = $mon.Index; Active = $mon.Active }
 
-        # $CardsPanel/$OnStatus are the function's own parameters, not loop
-        # variables, so the closure over them below is safe as-is (unlike a
-        # loop-local control, which would need $this - see UI.Wallpaper.psm1).
-        $toggle.Tag = $row
+        # $CardsPanel/$OnStatus don't survive as closures inside Add_Click
+        # here - confirmed empirically, they resolve to $null by the time the
+        # handler actually fires, even though they're the function's own
+        # parameters (not loop variables). Bundling everything the handler
+        # needs into .Tag and reading it back via $this.Tag - the same
+        # pattern already used for $row/$r - does survive and is what
+        # actually works, so both go on the tag object rather than being
+        # captured directly.
+        $toggle.Tag = [pscustomobject]@{ Row = $row; CardsPanel = $CardsPanel; OnStatus = $OnStatus }
         $toggle.Add_Click({
-            $r = $this.Tag
+            $ctx = $this.Tag
+            $r = $ctx.Row
             $newState = if ($r.Active) { 'Off' } else { 'On' }
             $this.IsEnabled = $false
+            $rebuilt = $false
             try {
                 Set-DisplayTopology -Monitor $r.Index -State $newState
-                & $OnStatus "Monitor $($r.Index) turned $newState." '#FF7EC699'
-                Build-DisplayCards -CardsPanel $CardsPanel -OnStatus $OnStatus | Out-Null
+                & $ctx.OnStatus "Monitor $($r.Index) turned $newState." '#FF7EC699'
+                Build-DisplayCards -CardsPanel $ctx.CardsPanel -OnStatus $ctx.OnStatus | Out-Null
+                $rebuilt = $true
             } catch {
-                & $OnStatus "Monitor $($r.Index): $($_.Exception.Message)" '#FFE05050'
-                $this.IsEnabled = $true
+                & $ctx.OnStatus "Monitor $($r.Index): $($_.Exception.Message)" '#FFE05050'
+            } finally {
+                if (-not $rebuilt) { $this.IsEnabled = $true }
             }
         })
 
