@@ -40,8 +40,10 @@ Display tab: detach or reattach a single monitor from the desktop entirely
 (like Settings > Display > disconnect) - one card per known monitor, on or
 off, with a toggle button.
 
-The window minimizes (and closes) to the system tray and keeps rotating in the
-background; right-click the tray icon to open it again or Exit.
+The window minimizes to the system tray and keeps rotating in the background;
+right-click the tray icon to open it again or Exit. The close button (X) does
+the same by default - check "Close button (X) exits the app" (remembered
+between sessions) to make it actually quit instead.
 
 USAGE
     .\WallpaperUI.ps1
@@ -137,6 +139,8 @@ if (-not ('WallpaperEngine.Wallpaper' -as [type])) {
                Foreground="White" Margin="0,0,0,4"/>
     <TextBlock DockPanel.Dock="Top" Foreground="#FFB0B0B0" Margin="0,0,0,10"
                Text="Choose a folder and interval per screen, then set once, run a live loop, or register background tasks."/>
+    <CheckBox x:Name="ChkCloseExits" DockPanel.Dock="Top" Content="Close button (X) exits the app instead of minimizing to tray"
+              Foreground="#FFB0B0B0" Margin="0,0,0,10"/>
     <Border DockPanel.Dock="Bottom" Background="#FF1E1E1E" CornerRadius="4" Padding="8,5" Margin="0,10,0,0">
       <TextBlock x:Name="Status" Foreground="#FF7EC699" Text="Ready."/>
     </Border>
@@ -206,6 +210,7 @@ $window = [Windows.Markup.XamlReader]::Load($reader)
 
 $cards        = $window.FindName('Cards')
 $status       = $window.FindName('Status')
+$chkCloseExits = $window.FindName('ChkCloseExits')
 $btnSet       = $window.FindName('BtnSet')
 $btnStart     = $window.FindName('BtnStart')
 $btnStop      = $window.FindName('BtnStop')
@@ -248,9 +253,11 @@ function Set-Status([string] $Text, [string] $Color = '#FF7EC699') {
 function Save-UISettings {
     if (-not $script:rows) { return }
     $out = Get-MonitorCardSettings -Rows $script:rows
-    # 'LockScreen' is a plain string key alongside the MonitorId (device-path)
-    # keys above - device paths always start with \\?\DISPLAY, so it can't collide.
+    # 'LockScreen'/'AppSettings' are plain string keys alongside the MonitorId
+    # (device-path) keys above - device paths always start with \\?\DISPLAY,
+    # so neither can collide.
     $out['LockScreen'] = [pscustomobject]@{ Folder = $lockScreenFolder.Text.Trim() }
+    $out['AppSettings'] = [pscustomobject]@{ CloseExits = [bool] $chkCloseExits.IsChecked }
     Save-UISettingsRaw -Settings $out
 }
 
@@ -428,6 +435,13 @@ try {
     if ($lsSaved -and $lsSaved.Folder) { $lockScreenFolder.Text = $lsSaved.Folder }
 } catch { }
 
+try {
+    $appSaved = $script:settings['AppSettings']
+    if ($appSaved -and $null -ne $appSaved.CloseExits) { $chkCloseExits.IsChecked = [bool] $appSaved.CloseExits }
+} catch { }
+$chkCloseExits.Add_Checked({ Save-UISettings })
+$chkCloseExits.Add_Unchecked({ Save-UISettings })
+
 function Update-LockScreenState {
     $s = Get-LockScreenTaskState
     $lockScreenState.Text = $s.Text
@@ -516,10 +530,13 @@ $script:timer.Add_Tick({
 })
 
 # --- System-tray integration -------------------------------------------------
-# The window hides to the tray (on Minimize and on Close) and keeps rotating in
-# the background via the DispatcherTimer; the process stays alive because the
-# tray icon's context menu "Exit" is the only real quit. A WinForms NotifyIcon
-# works under WPF because the Dispatcher pumps this thread's Win32 messages.
+# The window hides to the tray on Minimize always, and on Close unless
+# ChkCloseExits is checked (see Add_Closing below - "Close button (X) exits
+# the app", persisted via Save-UISettings/AppSettings, default unchecked so
+# the historical minimize-to-tray-on-close behavior is unchanged unless
+# opted into). The tray icon's context menu "Exit" is always a real quit
+# regardless of that setting. A WinForms NotifyIcon works under WPF because
+# the Dispatcher pumps this thread's Win32 messages.
 
 function New-AppIcon {
     # Draw a small "photo" glyph so the tray icon looks intentional (no asset file).
@@ -605,7 +622,7 @@ $window.Add_StateChanged({
 })
 $window.Add_Closing({
     param($s, $e)
-    if (-not $script:reallyExit) { $e.Cancel = $true; Hide-ToTray }
+    if (-not $script:reallyExit -and -not $chkCloseExits.IsChecked) { $e.Cancel = $true; Hide-ToTray }
 })
 $window.Add_Closed({
     if ($script:timer)  { $script:timer.Stop() }

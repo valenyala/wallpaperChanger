@@ -35,10 +35,15 @@ the command line — see the folder READMEs linked above.
 
 ## Runs in the system tray
 
-The window **minimizes (and closes) to the system tray** and keeps rotating in the
-background — the loop doesn't stop just because the window is out of sight.
-Right-click the tray icon to **Open**, **Start / Stop Loop**, or **Exit** (Exit is
-the only thing that actually quits), or double-click it to open the window.
+The window **minimizes (and, by default, closes) to the system tray** and keeps
+rotating in the background — the loop doesn't stop just because the window is
+out of sight. Right-click the tray icon to **Open**, **Start / Stop Loop**, or
+**Exit** (Exit always actually quits), or double-click it to open the window.
+
+Check **"Close button (X) exits the app instead of minimizing to tray"**
+(below the subtitle) to make the window's close button quit the app outright
+instead — minimizing still always goes to the tray either way. Remembered
+between sessions.
 
 ## Start it with Windows (optional)
 
