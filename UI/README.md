@@ -2,8 +2,7 @@
 
 A graphical front-end (WPF) covering everything the command line can do —
 [wallpaper](../Wallpaper/README.md) rotation, the [lock screen](../LockScreen/README.md),
-the [screensaver](../Screensaver/README.md), and per-monitor
-[display](../Display/README.md) control — in one window, across four tabs.
+and the [screensaver](../Screensaver/README.md) — in one window, across three tabs.
 
 [← Main README](../README.md)
 
@@ -24,10 +23,6 @@ console window, nothing to type. (Or run `.\WallpaperUI.ps1` from a shell.)
 - **Lock Screen tab** — one shared folder (no per-monitor concept), **Set Now**
   to change it once, or **On Unlock** to advance it every time you unlock
   (prompts for admin rights) / **Disable** to remove that task.
-- **Display tab** — one card per known monitor (on or off), each with a
-  toggle button to detach or reattach it from the desktop entirely (the same
-  thing Settings → Display → disconnect does). **Refresh** picks up a
-  hot-plugged/unplugged monitor.
 
 Each monitor's folder, interval, and *Include* choice (Wallpaper tab) are
 remembered between sessions. Everything the GUI does is also available on
@@ -72,4 +67,3 @@ change the launcher itself; editing the UI script needs no rebuild.
 | `UI.Wallpaper.psm1` | UI logic for the Wallpaper tab's monitor-cards grid |
 | `UI.LockScreen.psm1` | UI logic for the Lock Screen tab |
 | `UI.Screensaver.psm1` | UI logic for the Screensaver tab |
-| `UI.Display.psm1` | UI logic for the Display tab |

@@ -16,9 +16,6 @@ multi-monitor **screensaver**.
 - A matching **screensaver** that slideshows on **every monitor at once** — the
   built-in Photos screensaver only covers one
 - A matching **lock screen** rotation, including advancing on every unlock
-- **Per-monitor power control**: detach/reattach a single monitor from the
-  desktop entirely via the CCD API, independent of Windows' own
-  all-or-nothing display blanking
 - A double-clickable GUI plus a full command-line interface
 - State persists across runs, so the rotation survives reboots and task fires
 - No dependencies, no build step — just PowerShell scripts
@@ -41,7 +38,6 @@ Scripts are grouped into folders by feature, with shared engine plumbing
 | `Wallpaper/` | Desktop wallpaper rotation: one-shot, foreground loop, scheduled task, single or multiple screens | [Wallpaper/README.md](Wallpaper/README.md) |
 | `LockScreen/` | Lock screen image rotation, including advancing on every unlock | [LockScreen/README.md](LockScreen/README.md) |
 | `Screensaver/` | Multi-monitor slideshow screensaver | [Screensaver/README.md](Screensaver/README.md) |
-| `Display/` | Per-monitor detach/reattach via CCD topology | [Display/README.md](Display/README.md) |
 
 ## Notes
 
