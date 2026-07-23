@@ -147,26 +147,40 @@ function Build-MonitorCards {
             Image = $img; Current = $current
         }
         # Every handler below fires later, after this loop (and Build-MonitorCards
-        # itself) has returned; $OnChange is one unchanging parameter so it needs
-        # no closure protection, but $ivNum/$ivUnit are loop variables reassigned
-        # every iteration - their own handlers use $this (the actual sender,
-        # rebound correctly per event) rather than naming the loop variable, or
-        # every card's picker would end up referencing only the last card's.
-        $browse.Tag = $folder
+        # itself) has returned. A plain scriptblock does NOT capture this
+        # function's $OnChange parameter: once the function returns its locals
+        # are gone, so `& $OnChange` at fire time runs `& $null`, which *throws*
+        # ("The expression after '&' ... was not valid") and the save never
+        # happens (confirmed empirically). See CLAUDE.md's UI section for the
+        # full closure gotcha. The fix:
+        # stash what each handler needs on the control's .Tag and read it back
+        # via $this.Tag, which DOES survive into a later-firing WPF event.
+        # ($ivNum/$ivUnit are also loop variables, so their handlers use $this
+        # rather than naming the loop variable, or every card's picker would
+        # resolve to only the last card's.)
+        $browse.Tag = [pscustomobject]@{ Folder = $folder; OnChange = $OnChange }
         $browse.Add_Click({
+            $ctx = $this.Tag
             $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
-            if ($this.Tag.Text.Trim()) { $dlg.SelectedPath = $this.Tag.Text.Trim() }
-            if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $this.Tag.Text = $dlg.SelectedPath; & $OnChange }
+            if ($ctx.Folder.Text.Trim()) { $dlg.SelectedPath = $ctx.Folder.Text.Trim() }
+            if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { $ctx.Folder.Text = $dlg.SelectedPath; & $ctx.OnChange }
         })
         # Persist edits as they happen so nothing is lost even without a clean close.
-        $folder.Add_LostFocus({ & $OnChange })
-        $ivNum.Add_LostFocus({ & $OnChange })
+        $folder.Tag = $OnChange
+        $folder.Add_LostFocus({ & $this.Tag })
+        $ivNum.Tag = $OnChange
+        $ivNum.Add_LostFocus({ & $this.Tag })
         # ComboBox SelectionChanged fires before .Text syncs; save after the
-        # event settles, via the sender's own Dispatcher (no $window needed).
-        $ivNum.Add_SelectionChanged({ $this.Dispatcher.BeginInvoke([action]{ & $OnChange }) | Out-Null })
-        $ivUnit.Add_SelectionChanged({ $this.Dispatcher.BeginInvoke([action]{ & $OnChange }) | Out-Null })
-        $include.Add_Checked({ & $OnChange })
-        $include.Add_Unchecked({ & $OnChange })
+        # event settles, via the sender's own Dispatcher. The deferred [action]
+        # can't see $this either, so pull OnChange off .Tag first and snapshot
+        # it into the action with GetNewClosure (the action doesn't reference
+        # $this, so the closure can't shadow the event-bound $this).
+        $ivUnit.Tag = $OnChange
+        $ivNum.Add_SelectionChanged({ $cb = $this.Tag; $this.Dispatcher.BeginInvoke([action]({ & $cb }.GetNewClosure())) | Out-Null })
+        $ivUnit.Add_SelectionChanged({ $cb = $this.Tag; $this.Dispatcher.BeginInvoke([action]({ & $cb }.GetNewClosure())) | Out-Null })
+        $include.Tag = $OnChange
+        $include.Add_Checked({ & $this.Tag })
+        $include.Add_Unchecked({ & $this.Tag })
 
         Update-RowPreview $row
         $rows += $row

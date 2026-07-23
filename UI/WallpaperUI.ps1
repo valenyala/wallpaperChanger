@@ -17,7 +17,7 @@ if ($Help -or ($Rest -contains '--help') -or ($Rest -contains '-h') -or ($Rest -
     @'
 WallpaperUI.ps1 - graphical front-end for the wallpaper engine.
 
-Four tabs:
+Three tabs:
 
 Wallpaper tab: one card per monitor with a live wallpaper preview, a folder
 picker, and an interval. Buttons:
@@ -35,10 +35,6 @@ Lock Screen tab: set the lock screen image once (Set Now), or advance it
 automatically on every unlock (On Unlock / Disable - registering that task
 prompts for admin rights). One shared folder; the lock screen has no
 per-monitor concept.
-
-Display tab: detach or reattach a single monitor from the desktop entirely
-(like Settings > Display > disconnect) - one card per known monitor, on or
-off, with a toggle button.
 
 The window minimizes to the system tray and keeps rotating in the background;
 right-click the tray icon to open it again or Exit. The close button (X) does
@@ -66,8 +62,7 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, Sys
 # Get-Monitors, Update-WallpaperMap). Lock screen/screensaver are deliberately
 # NOT imported here - their rows shell out to Set-LockScreen.ps1/
 # Register-LockScreenTask.ps1/Set-Screensaver.ps1, same as the command line
-# (elevation/WinRT-relaunch concerns those scripts handle themselves). Display
-# needs neither, so its row imports Display.psm1 directly, same as Wallpaper.
+# (elevation/WinRT-relaunch concerns those scripts handle themselves).
 Import-Module (Join-Path $PSScriptRoot '..\Core.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot '..\Wallpaper\Wallpaper.psm1') -Force
 # UI modules: one per feature row, plus Common for the bits they share
@@ -76,7 +71,6 @@ Import-Module (Join-Path $PSScriptRoot 'UI.Common.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'UI.Wallpaper.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'UI.LockScreen.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'UI.Screensaver.psm1') -Force
-Import-Module (Join-Path $PSScriptRoot 'UI.Display.psm1') -Force
 # Load the interop type directly so we can read back each monitor's current wallpaper.
 if (-not ('WallpaperEngine.Wallpaper' -as [type])) {
     Add-Type -TypeDefinition (Get-Module Wallpaper).Invoke({ $script:InteropSource }) -Language CSharp
@@ -188,18 +182,6 @@ if (-not ('WallpaperEngine.Wallpaper' -as [type])) {
           <TextBlock x:Name="LockScreenState" Foreground="#FFB0B0B0" VerticalAlignment="Center" Margin="12,0,0,0"/>
         </StackPanel>
       </TabItem>
-      <TabItem Header="Display">
-        <DockPanel Margin="8">
-          <TextBlock DockPanel.Dock="Top" Foreground="#FFB0B0B0" Margin="0,0,0,10" TextWrapping="Wrap"
-                     Text="Detach or reattach a single monitor from the desktop entirely (like Settings &gt; Display &gt; disconnect) - independent of the wallpaper rotation above."/>
-          <StackPanel DockPanel.Dock="Bottom" Orientation="Horizontal" Margin="0,10,0,0">
-            <Button x:Name="BtnDisplayRefresh" Content="Refresh" Width="80" Height="30"/>
-          </StackPanel>
-          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-            <WrapPanel x:Name="DisplayCards"/>
-          </ScrollViewer>
-        </DockPanel>
-      </TabItem>
     </TabControl>
   </DockPanel>
 </Window>
@@ -231,8 +213,6 @@ $btnLockScreenSet      = $window.FindName('BtnLockScreenSet')
 $btnLockScreenEnable   = $window.FindName('BtnLockScreenEnable')
 $btnLockScreenDisable  = $window.FindName('BtnLockScreenDisable')
 $lockScreenState       = $window.FindName('LockScreenState')
-$displayCards          = $window.FindName('DisplayCards')
-$btnDisplayRefresh     = $window.FindName('BtnDisplayRefresh')
 
 $script:rows = @()
 $script:schedule = $null
@@ -488,21 +468,6 @@ $btnLockScreenDisable.Add_Click({
 })
 
 Update-LockScreenState
-
-# --- Display tab ---------------------------------------------------------------
-# Detach/reattach a single monitor via CCD topology (UI.Display.psm1, on top of
-# Display.psm1). No settings are persisted here - toggling is a live action.
-# A successful toggle rebuilds the whole card set itself (see Build-DisplayCards),
-# so Refresh is only needed to pick up a hot-plugged/unplugged monitor.
-
-Build-DisplayCards -CardsPanel $displayCards -OnStatus { param($Text, $Color) Set-Status $Text $Color } | Out-Null
-
-$btnDisplayRefresh.Add_Click({
-    try {
-        Build-DisplayCards -CardsPanel $displayCards -OnStatus { param($Text, $Color) Set-Status $Text $Color } | Out-Null
-        Set-Status 'Display list refreshed.'
-    } catch { Set-Status "Error: $($_.Exception.Message)" '#FFE05050' }
-})
 
 # --- Loop timer (keeps the UI responsive) ------------------------------------
 

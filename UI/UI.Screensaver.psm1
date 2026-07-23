@@ -24,10 +24,16 @@ function Get-ScreensaverState {
         Whether WallpaperSaver.scr is the currently active Windows screensaver,
         as plain data (IsOn/Text) rather than mutating a WPF control directly.
     #>
-    $scr = Join-Path $PSScriptRoot '..\Screensaver\WallpaperSaver.scr'
+    # Normalize to a full path before comparing: $PSScriptRoot is the UI folder,
+    # so this path carries a literal '..\' segment, but Set-Screensaver.ps1
+    # writes the already-resolved absolute path into the registry - a raw string
+    # compare of the two never matches, which made this always report "Off" even
+    # right after Enable (confirmed empirically). GetFullPath collapses the '..\'.
+    $scr = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\Screensaver\WallpaperSaver.scr'))
     $desk = Get-ItemProperty 'HKCU:\Control Panel\Desktop' -ErrorAction SilentlyContinue
     $cur = if ($desk) { $desk.'SCRNSAVE.EXE' } else { $null }
-    if ($cur -and ($cur -ieq $scr)) {
+    $curFull = if ($cur) { try { [System.IO.Path]::GetFullPath($cur) } catch { $cur } } else { $null }
+    if ($curFull -and ($curFull -ieq $scr)) {
         $mins = [Math]::Round([int]$desk.ScreenSaveTimeOut / 60, 1)
         return [pscustomobject]@{ IsOn = $true; Text = "On (all monitors, after ${mins}m idle)" }
     } elseif ($cur) {
